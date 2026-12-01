@@ -1,21 +1,3 @@
-"""
-Magento cart and checkout automation.
-
-Setup:
-    pip install -r requirements.txt
-    Put DEEPSEEK_API_KEY=... in the selected .env file.
-
-Run:
-    python magento_cart_agent.py --urls urls.txt
-
-Optional browser, proxy, cookie, model, timeout, screenshot and output settings
-are available as command-line options and MAGENTO_*/DEEPSEEK_MODEL environment
-variables. The script controls Chromium through Playwright/CDP; Browser-Use drives
-the same browser session.
-"""
-
-from __future__ import annotations
-
 import argparse
 import asyncio
 import json
@@ -46,12 +28,6 @@ CURRENT_URL: str | None = None
 CDP_BROWSER: PlaywrightBrowser | None = None
 
 TOOLS = Tools()
-
-
-# -----------------------------------------------------------------------------
-# URL and host helpers
-# -----------------------------------------------------------------------------
-
 
 def normalize_url(value: str) -> str:
     value = value.strip()
@@ -104,11 +80,6 @@ def get_site_pages(browser: PlaywrightBrowser, url: str) -> list[Page]:
         key=lambda page: normalize_host(urlsplit(page.url).hostname) == target_host
     )
     return pages
-
-
-# -----------------------------------------------------------------------------
-# Magento cart tool
-# -----------------------------------------------------------------------------
 
 CART_READER_SCRIPT = """() => {
     const raw = window.localStorage.getItem('mage-cache-storage');
@@ -215,7 +186,6 @@ async def read_cart_from_page(page: Page) -> dict[str, Any]:
     "summary_count, items_count and the cart items."
 )
 async def verify_magento_cart() -> dict[str, Any]:
-    """Read the current site's Magento cart through the shared CDP browser."""
     if not CURRENT_URL:
         return {
             "found": False,
@@ -262,11 +232,6 @@ async def verify_magento_cart() -> dict[str, Any]:
         "items": [],
         "error": "Magento cart storage was not found",
     }
-
-
-# -----------------------------------------------------------------------------
-# Store and Cloudflare inspection
-# -----------------------------------------------------------------------------
 
 INSPECT_PAGE_SCRIPT = """() => {
     const title = document.title || '';
@@ -400,12 +365,6 @@ async def add_cloudflare_response_marker(
         inspection.setdefault("markers", []).append("HTTP 403 / Server: Cloudflare")
         inspection["cloudflare"] = True
 
-
-# -----------------------------------------------------------------------------
-# Browser launcher and CDP connection
-# -----------------------------------------------------------------------------
-
-
 def check_cdp_endpoint(url: str) -> bool:
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -505,12 +464,6 @@ async def connect_browser_use() -> Browser:
     browser = Browser(cdp_url=CDP_URL, keep_alive=True)
     await browser.start()
     return browser
-
-
-# -----------------------------------------------------------------------------
-# Agent prompt, result parsing and independent verification
-# -----------------------------------------------------------------------------
-
 
 def build_agent_task(url: str) -> str:
     return f"""You are an autonomous e-commerce browser automation agent.
@@ -697,11 +650,6 @@ async def run_agent(
     )
     return await agent.run(max_steps=max_steps, timeout=timeout)
 
-
-# -----------------------------------------------------------------------------
-# Checkout screenshot and result persistence
-# -----------------------------------------------------------------------------
-
 CHECKOUT_PATH_MARKERS = ("checkout", "onepage", "kasse", "cassa")
 
 
@@ -748,11 +696,6 @@ def save_results(results: list[dict[str, Any]], output_path: Path) -> None:
         json.dumps(results, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-
-
-# -----------------------------------------------------------------------------
-# CLI and orchestration
-# -----------------------------------------------------------------------------
 
 
 def parse_viewport(value: str) -> dict[str, int]:

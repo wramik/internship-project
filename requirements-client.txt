@@ -1,2 +1,4 @@
 playwright
+browser-use==1.0.6
 requests
+python-dotenv

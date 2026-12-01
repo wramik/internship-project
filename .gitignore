@@ -19,3 +19,7 @@ test.txt
 
 /video/*
 !/video/.gitkeep
+
+/ai-browser-agent/browser-profile/
+/ai-browser-agent/results/
+/ai-browser-agent/checkout_screenshots/

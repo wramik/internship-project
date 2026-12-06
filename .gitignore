@@ -1,3 +1,4 @@
+
 # Environment secrets
 .env
 .env.*
@@ -10,31 +11,51 @@ __pycache__/
 .venv/
 venv/
 
-# Runtime browser profile, screenshots, and generated media
-.chrome-profile/
-.chrome-profile-*/
+# IDE
+.vscode/
+.idea/
+
+# Browser profiles
+**/.chrome-profile/
+**/.chrome-profile-*/
+**/.qwf-profile/
+**/.qwf-profile-*/
+**/browser-profile/
+
+# Browser cache
+**/Cache/
+**/Code Cache/
+**/GPUCache/
+**/DawnCache/
+**/Service Worker/CacheStorage/
+
+# Temporary directories
+**/temp/
+**/tmp/
+**/.temp/
+**/.tmp/
+**/Temp/
+
+# Screenshots and generated media
 videos/
 video/
 uploads/
-checkout_screenshots/
-magento_agent_checkout_screenshots/
+**/checkout_screenshots/
+**/magento_agent_checkout_screenshots/
+
+# Generated results
 magento_agent_results.json
 
-# IDE / OS
-.vscode/
-.idea/
+# Archives and backups
+*.zip
+*.zip.old
+*.7z
+*.rar
+
+# Logs
+*.log
+
+# OS files
 .DS_Store
 Thumbs.db
-
-
-# Temporary directories and browser profiles
-.qwf-profile/
-.qwf-profile-*/
-browser-profile/
-**/browser-profile/
-temp/
-tmp/
-.temp/
-.tmp/
-**/temp/
-**/tmp/
+desktop.ini

@@ -204,7 +204,6 @@ def safe_name(value: str) -> str:
 
 
 async def find_visible_field(page, selectors):
-    """Находит первое видимое поле checkout."""
     for selector in selectors:
         locator = page.locator(selector)
         count = await locator.count()
@@ -287,7 +286,6 @@ async def find_address_suggestion(page, target):
             value = await candidate.get_attribute("val")
             text = await candidate.inner_text()
 
-            # QWFV хранит полное значение варианта в атрибуте val.
             if (
                 address_matches(value or "", target)
                 or address_matches(text, target)
@@ -304,7 +302,6 @@ async def find_address_suggestion(page, target):
     return None
 
 async def wait_for_magento_loader(page, timeout=10000):
-    """Wait until Magento finishes its loading operation."""
     loader = page.locator(
         '[data-role="loader"], .loading-mask'
     )
@@ -318,51 +315,6 @@ async def wait_for_magento_loader(page, timeout=10000):
         # If no loader is present, continue.
         pass
 
-# async def type_checkout_field(page, field, target, field_name):
-#     await field.click()
-#     await field.press("Control+A")
-#     await field.press("Backspace")
-#
-#     for character in target:
-#         await page.keyboard.type(character)
-#         await asyncio.sleep(0.6)
-#
-#         current = await input_value(field)
-#
-#         if len(current.strip()) < 4:
-#             continue
-#
-#         suggestion = await find_address_suggestion(page, target)
-#
-#         if suggestion is None:
-#             continue
-#
-#         print(
-#             f"[QWFV] Selecting {field_name}: "
-#             f"{await suggestion.inner_text()}"
-#         )
-#
-#         box = await suggestion.bounding_box()
-#
-#         if box is None:
-#             continue
-#
-#         await page.mouse.click(
-#             box["x"] + box["width"] / 2,
-#             box["y"] + box["height"] / 2,
-#         )
-#         await asyncio.sleep(0.5)
-#
-#         selected = await input_value(field)
-#
-#         if address_matches(selected, target):
-#             return True
-#
-#     raise RuntimeError(
-#         f"Could not select QWFV {field_name} suggestion "
-#         f"for '{target}'. Current value: "
-#         f"'{await input_value(field)}'"
-#     )
 
 async def type_checkout_field(page, field, target, field_name):
     await field.click()
@@ -370,13 +322,10 @@ async def type_checkout_field(page, field, target, field_name):
     await field.press("Backspace")
 
     for character in target:
-        # Вводим одну букву.
         await page.keyboard.type(character)
 
-        # ТЗ: пауза после каждой буквы — 500–700 мс.
         await asyncio.sleep(0.6)
 
-        # Проверяем появление подходящей подсказки.
         suggestion = await find_address_suggestion(
             page,
             target
@@ -390,13 +339,11 @@ async def type_checkout_field(page, field, target, field_name):
             f"{await suggestion.inner_text()}"
         )
 
-        # Получаем координаты найденной подсказки.
         box = await suggestion.bounding_box()
 
         if box is None:
             continue
 
-        # Выбираем вариант настоящим кликом мыши.
         await page.mouse.click(
             box["x"] + box["width"] / 2,
             box["y"] + box["height"] / 2,
@@ -404,7 +351,6 @@ async def type_checkout_field(page, field, target, field_name):
 
         await asyncio.sleep(0.5)
 
-        # Проверяем, что значение действительно установилось.
         selected = await input_value(field)
 
         if address_matches(selected, target):
@@ -425,7 +371,6 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
     if not all((postcode, city, street, house_no)):
         raise ValueError("ADDRESS_INCOMPLETE: postal address has empty fields")
 
-    # Выбираем Германию.
     country = await find_visible_field(page, (
         'select[name*="country"]',
         'select[id*="country"]',
@@ -478,7 +423,6 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
         f"{selected_country['text']} ({selected_country['value']})"
     )
 
-    # Почтовый индекс.
     postcode_field = await find_visible_field(page, (
         'input[name*="postcode"]',
         'input[id*="postcode"]',
@@ -487,16 +431,12 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
         'input[autocomplete="postal-code"]',
     ))
 
-    # Явный клик мышью по полю почтового индекса.
     await postcode_field.click()
 
-    # Очищаем предыдущее значение.
     await postcode_field.press("Control+A")
 
-    # Вводим настоящий postcode через клавиатуру.
     await page.keyboard.type(postcode)
 
-    # Проверяем введённое значение.
     if normalize_address(
             await input_value(postcode_field)
     ) != normalize_address(postcode):
@@ -507,7 +447,6 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
     if normalize_address(await input_value(postcode_field)) != normalize_address(postcode):
         raise RuntimeError("Postcode value could not be confirmed")
 
-    # Город.
     city_field = await find_visible_field(page, (
         'input[name*="city"]',
         'input[id*="city"]',
@@ -519,7 +458,6 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
     if not city_autofilled:
         await type_checkout_field(page, city_field, city, "city")
 
-    # Улица.
     street_field = await find_visible_field(page, (
         'input[name*="street"]',
         'input[id*="street"]',
@@ -531,7 +469,6 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
         page, street_field, street, "street"
     )
 
-    # Номер дома: отдельное поле, если оно есть, иначе дописываем к улице.
     house_field = None
 
     for selector in (
@@ -594,7 +531,6 @@ async def wait_for_qwfv_extension(
     page,
     timeout_ms: int = 10000
 ) -> str:
-    """Confirm that QWFV's content script injected its extension CSS."""
 
     deadline = (
         asyncio.get_running_loop().time()
@@ -730,7 +666,6 @@ async def process_one(company: tuple, index: int, args, playwright, context, cdp
         postcode_field = await wait_for_address_form(recording_page)
         await postcode_field.scroll_into_view_if_needed()
 
-        # Проверяем, что QWFV внедрил свои ресурсы в страницу.
         result["extension_id"] = await wait_for_qwfv_extension(
             recording_page
         )

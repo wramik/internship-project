@@ -530,6 +530,12 @@ Typical result statuses include:
 - Verify that `SERVER_URL` points to the running Flask service.
 - Check `docker compose ps` and the web-service logs with `docker compose logs web`.
 
+### Sample command
+
+```bash
+docker compose exec web python .\capture_address_video.py --company "name-of-company" --limit 1 --stop-on-first --profile-dir .\.qwf-profile-clean-test
+```
+
 ### Run the Tests
 
 Run the project's tests from the root directory:

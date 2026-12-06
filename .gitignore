@@ -37,12 +37,13 @@ venv/
 **/.tmp/
 **/Temp/
 
-# Screenshots and generated media
+# Screenshots and generated media (te)
 videos/
 video/
 uploads/
 **/checkout_screenshots/
 **/magento_agent_checkout_screenshots/
+*.webm
 
 # Generated results
 magento_agent_results.json

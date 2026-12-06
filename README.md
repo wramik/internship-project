@@ -1,188 +1,249 @@
-# Internship Task 5 — QWFV Magento Checkout Address Recording
 
-This project records the postal-address entry on Magento checkout pages using the QWFV Chrome extension. It reuses the PostgreSQL company data, Impressum extraction, Magento cart-to-checkout automation, and video-upload service from the previous tasks.
+# Zoom Video Processing
 
-The Task 5 runner is `capture_address_video.py`. The deterministic address-entry scenario is implemented in `address_entry.py`.
+A Camtasia-style zoom effect for recorded videos using FFmpeg.
 
-## What the tool does
+## Features
 
-For each company that does not yet have a non-empty `videos.video_url`, the runner:
-
-1. Reads the company and its address from PostgreSQL.
-2. If postcode, city, street, or house number is missing, runs the Task 3 Impressum extraction and fills only the missing address columns.
-3. Marks an address that remains incomplete with `status = 3` and skips the company.
-4. Starts the Playwright-bundled Chromium with a persistent profile and the unpacked QWFV extension.
-5. Reuses the Task 4 Magento agent to add a product and reach checkout.
-6. Waits until the checkout postal-address field is visible and scrolls it into view.
-7. Starts a page-level Screencast, with pointer and interaction annotations enabled.
-8. Selects Deutschland, enters the postcode, checks city autofill, selects a city suggestion when needed, selects a street suggestion, and enters the house number.
-9. Stops the recording, uploads the original video through `POST /upload`, and updates the company status.
-10. Writes per-company outcomes to `results.json` (or the path passed with `--output`).
-
-The order is never submitted. The script does not fill unrelated name, email, or phone fields unless the checkout implementation itself requires them to expose the address form.
+- Press `F5` to zoom in/out during recording.
+- Supports programmatic zoom via `window.__zoomAt(x, y)`.
+- Saves zoom events to a `.zoom.json` sidecar file.
+- Applies smooth zoom-in, hold, and zoom-out effects.
+- Supports multiple zoom events and open-ended zoom.
+- Automatically processes uploaded videos in Docker.
+- Stores original and processed video URLs in PostgreSQL.
 
 ## Requirements
 
-- Python 3.11 or newer for the current pinned `browser-use==1.0.6` dependency. The Task 5 brief states Python 3.9+, but the reused Task 4 agent dependency has a newer Python minimum.
-- Docker Desktop with Docker Compose.
-- Playwright's bundled Chromium (not system Chrome or Edge).
-- The QWFV unpacked Chrome extension.
-- A valid DeepSeek API key for the reused Task 4 Browser-Use agent; it is also used by the Impressum fallback when address fields are missing.
+- Python 3
+- Docker and Docker Compose
+- FFmpeg
 
-The Task 5 recording uses Playwright `1.63.0`. The extension is loaded by `launch_persistent_context()` and stays in the persistent profile between runs. Apache `mod_wsgi` is intentionally kept in `requirements-server.txt` and is installed only by the Linux Docker build; it is not required on the Windows machine running Chromium.
+## Run
 
-## 1. Prepare the Python environment (Windows PowerShell)
+Start the application:
 
-Run these commands from the project root:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python -m playwright install chromium
-```
-
-If PowerShell blocks activation, allow script activation for the current terminal session:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-```
-
-## 2. Prepare the QWFV extension
-
-The project archive already contains the unpacked extension at:
-
-```text
-extensions/qwfv-integration-chrome-extension-1.0.0/
-```
-
-The directory must contain `manifest.json`. If the extension directory is missing, download the ZIP from:
-
-<https://download.qaddress.com/test/qwfv-integration-chrome-extension-1.0.0.zip>
-
-Then extract it so that `manifest.json` is directly inside the directory selected by `QWFV_EXTENSION_DIR` (not one directory deeper).
-
-## 3. Configure environment variables
-
-Create a local `.env` file:
-
-```powershell
-Copy-Item .env.example .env
-notepad .env
-```
-
-Set the PostgreSQL credentials and `DEEPSEEK_API_KEY`. The key is used by the reused Task 4 Browser-Use agent and by Impressum extraction when needed. Do not commit `.env` or put secrets into source files.
-
-Important settings:
-
-| Variable | Purpose | Default in `.env.example` |
-|---|---|---|
-| `DB_HOST` | PostgreSQL host used by the local Task 5 runner | `127.0.0.1` |
-| `DB_PORT` | PostgreSQL host port used by the local Task 5 runner | `5432` |
-| `DB_HOST_PORT` | Host port published by Docker for PostgreSQL | `5432` |
-| `DB_NAME` | Database name | `db` |
-| `DB_USER` / `DB_PASSWORD` | Database credentials | Configure locally |
-| `DEEPSEEK_API_KEY` | Key for the Browser-Use DeepSeek model and Impressum fallback | Configure locally |
-| `DEEPSEEK_MODEL` | DeepSeek model | `deepseek-chat` |
-| `SERVER_URL` | Base URL of the upload service | `http://127.0.0.1:8000` |
-| `QWFV_EXTENSION_DIR` | Directory containing `manifest.json` | Project extension directory |
-| `QWFV_PROFILE_DIR` | Persistent Chromium profile | `.chrome-profile` |
-| `VIDEO_DIR` | Local recording directory | `videos` |
-| `QWFV_VIDEO_WIDTH` / `QWFV_VIDEO_HEIGHT` | Maximum Screencast dimensions | `1280` / `720` |
-
-If host port `5432` is already in use, choose another free port (for example `5433`) for both `DB_PORT` and `DB_HOST_PORT` in `.env`. The web-service container continues to use PostgreSQL's internal port `5432`.
-
-## 4. Start PostgreSQL and the upload service
-
-```powershell
+```bash
 docker compose up -d --build
-docker compose ps
-Invoke-RestMethod http://127.0.0.1:8000/health
 ```
 
-The health endpoint must return a JSON status of `ok` and confirm the database connection. The Compose file publishes the database only on localhost and publishes the Flask upload service at port `8000`.
+Record and upload videos:
 
-To inspect service logs:
-
-```powershell
-docker compose logs -f db web
+```bash
+python capture_video.py --server http://localhost:8000
 ```
 
-## 5. Run Task 5
+Process a video manually:
 
-Process one selected company:
-
-```powershell
-python .\capture_address_video.py --company "ACME GmbH" --limit 1 --stop-on-first
+```bash
+python apply_zoom.py --video "video/example.webm"
 ```
 
-Process the next pending company rows in database order:
+Preview the FFmpeg command without processing:
 
-```powershell
-python .\capture_address_video.py --limit 5 --stop-on-first
+```bash
+python apply_zoom.py --video "video/example.webm" --dry-run
 ```
 
-Process all companies without an available video:
+Run tests:
 
-```powershell
-python .\capture_address_video.py
-```
-
-The browser is headed and visible. Do not close the Chromium window while the script is running. Do not open the same `.chrome-profile` directory in another Chrome/Chromium process at the same time.
-
-### Useful command-line options
-
-| Option | Description |
-|---|---|
-| `--company` | Process only the company with this exact name |
-| `--limit` | Maximum number of pending companies to process |
-| `--extension-dir` | Override the unpacked QWFV extension directory |
-| `--profile-dir` | Override the persistent Chromium profile directory |
-| `--server` | Override the upload-service base URL |
-| `--video-dir` | Override the local video output directory |
-| `--width` / `--height` | Screencast maximum dimensions |
-| `--stop-on-first` | Stop the batch after the first unsuccessful company |
-| `--env-file` | Load settings from a different dotenv file |
-| `--output` | Change the per-company JSON results path |
-| `--timeout` / `--max-steps` | Configure the reused Task 4 browser agent |
-
-## 6. Outputs and database behaviour
-
-- Original recordings are written as `.webm` files under `VIDEO_DIR`.
-- The upload service stores the original video URL in `videos.video_url` and, when processing succeeds, stores a separate `videos.processed_video_url`.
-- The Task 5 `results.json` records `company_name`, `status`, `video_path`, `video_url`, `processed_video_url`, `address_source`, `country`, `city_autofilled`, `street_suggested`, and error information when available.
-- A company is skipped on subsequent runs when a `videos` row contains a non-empty `video_url`.
-- Existing non-empty address columns are not overwritten by Impressum extraction.
-- An address that remains incomplete is marked with `companies.status = 3` and is not recorded.
-- A successfully uploaded recording sets `companies.status = 0`.
-
-The original video URL and the processed video URL are kept separate. The original URL is the value used to decide whether a company already has an available video, as required by Task 5.
-
-## 7. Tests
-
-Run the project tests after installing `requirements.txt`:
-
-```powershell
+```bash
 python -m pytest -q
 ```
 
-The Task 5 unit tests cover address validation, city-autofill checks, suggestion selection, and upload-response handling. Browser behaviour, extension autocomplete, the target shop's checkout DOM, and the complete server/database path still require a real end-to-end run.
+Stop the application:
 
-## 8. Clean reruns
-
-The persistent profile is stored in `.chrome-profile`. It retains browser cookies and extension state between runs. To start from a clean browser profile, first close the Task 5 browser and then remove the profile directory:
-
-```powershell
-Remove-Item -Recurse -Force .\.chrome-profile
+```bash
+docker compose down
 ```
 
-This does not delete database records or video files. Do not remove the profile while Chromium is running.
+## Company Data Enrichment
 
-## Notes
+### Upload Companies
 
-- Use Playwright's bundled Chromium. Do not pass `--channel chrome` or `--channel msedge`.
-- Use the persistent browser context; `browser.new_context()` does not load the unpacked extension.
-- The Screencast starts only after the checkout address form is visible. It is not combined with context-level `record_video_dir` recording.
-- `results.json` is generated by a real run. No fabricated company run or video URL is included in the repository.
+Open the upload page in your browser:
+
+```text
+http://localhost:8000/upload_companies
+```
+
+Select a CSV file and upload it.
+
+Companies are imported into PostgreSQL. Re-importing the same CSV does not duplicate records or overwrite enrichment results.
+
+### Enrich Companies
+
+Run the enrichment script:
+
+```bash
+docker compose exec web python enrich_companies.py
+```
+
+The script automatically selects companies that have not been successfully processed and:
+
+- Opens each company's website.
+- Finds the Impressum/Imprint page.
+- Extracts visible page text.
+- Optimizes the text to reduce token usage.
+- Sends the text to DeepSeek for legal data extraction.
+- Saves the extracted information and processing status in PostgreSQL.
+
+Each company is processed individually. Errors do not stop the remaining batch.
+
+### Enrich a Specific Company
+
+```bash
+docker compose exec web python enrich_companies.py --company "Example GmbH"
+```
+
+### Limit the Number of Companies
+
+```bash
+docker compose exec web python enrich_companies.py --limit 10
+```
+
+### Process Companies by Status
+
+```bash
+docker compose exec web python enrich_companies.py --status 3
+```
+
+### View Company Data
+
+Open the list of companies:
+
+```text
+http://localhost:8000/companies
+```
+
+View a specific company:
+
+```text
+http://localhost:8000/companies/Example%20GmbH
+```
+
+Filter companies by status:
+
+```text
+http://localhost:8000/companies?status=0
+```
+
+## AI Browser Agent
+
+An AI-powered browser automation agent for testing Magento online stores.
+
+The agent uses Playwright to launch Chromium and Browser-Use to interact with websites through the Chrome DevTools Protocol (CDP). DeepSeek is used as the language model.
+
+### Features
+
+- Reads store URLs from a text file.
+- Automatically normalizes URLs and skips empty lines and comments.
+- Launches Chromium with a persistent browser profile.
+- Connects Browser-Use to the same browser session through CDP.
+- Uses AI to identify the website platform and interact with the store.
+- Attempts to add a product to the shopping cart.
+- Independently verifies the Magento cart using `mage-cache-storage` in local storage.
+- Detects Cloudflare challenges and inaccessible pages.
+- Identifies non-Magento platforms.
+- Navigates to checkout after successful cart verification.
+- Saves a screenshot of the checkout page using Python.
+- Stores individual website results in JSON format.
+
+The agent does not bypass Cloudflare challenges, enter personal or payment information, or submit orders.
+
+### Configuration
+
+Set the following variables in the root `.env` file:
+
+```env
+DEEPSEEK_API_KEY=your_deepseek_api_key
+DEEPSEEK_MODEL=deepseek-chat
+```
+
+The agent loads the `.env` file from the project root.
+
+### URLs
+
+Store URLs are configured in:
+
+```text
+ai-browser-agent/urls.txt
+```
+
+Add one website URL per line:
+
+```text
+https://example-store.com
+https://another-store.com
+```
+
+Empty lines and lines beginning with `#` are ignored.
+
+### Run
+
+Install all requirements:
+```python -m pip install -r requirements-client.txt
+python -m playwright install chromium
+```
+
+Run the agent from the project root:
+
+```bash
+python ai-browser-agent/magento_cart_agent.py
+```
+
+### Command-line Options
+
+Specify a custom URL file:
+
+```bash
+python ai-browser-agent/magento_cart_agent.py --urls ai-browser-agent/urls.txt
+```
+
+Set the maximum number of AI agent steps per website:
+
+```bash
+python ai-browser-agent/magento_cart_agent.py --max-steps 20
+```
+
+Stop after the first independently verified cart addition:
+
+```bash
+python ai-browser-agent/magento_cart_agent.py --stop-on-success
+```
+
+Display available options:
+
+```bash
+python ai-browser-agent/magento_cart_agent.py --help
+```
+
+### Results
+
+The agent saves its results to:
+
+```text
+ai-browser-agent/results/results.json
+```
+
+The JSON report includes:
+
+- Website URL and detected platform.
+- Cloudflare detection and page availability.
+- Cart addition attempt and independent verification status.
+- Number of items in the cart.
+- Checkout status.
+- Errors and execution status.
+- Screenshot path, if checkout was reached after successful cart verification.
+
+Checkout screenshots are saved to:
+
+```text
+ai-browser-agent/checkout_screenshots/
+```
+
+The browser's persistent profile is stored in:
+
+```text
+ai-browser-agent/browser-profile/
+```

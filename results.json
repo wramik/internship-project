@@ -1,0 +1,18 @@
+[
+  {
+    "company_name": "samenfest.de",
+    "status": "success",
+    "video_path": "C:\\Users\\emptiness\\Desktop\\6764_2\\videos\\11_samenfest.de.webm",
+    "video_url": "http://127.0.0.1:8000/media/11_samenfest.de.webm",
+    "processed_video_url": "http://127.0.0.1:8000/media/11_samenfest.de_zoomed.webm",
+    "address_source": "DB",
+    "country": "Deutschland",
+    "extension_loaded": true,
+    "extension_id": "fanmdeadblemlphiahammedgbkjbmajd",
+    "city_autofilled": true,
+    "street_suggested": true,
+    "error": null,
+    "platform": "Magento",
+    "cart_status": "verified"
+  }
+]

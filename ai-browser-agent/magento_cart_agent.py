@@ -3,8 +3,6 @@ import asyncio
 import json
 import os
 import re
-import shutil
-import tempfile
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -388,43 +386,53 @@ async def wait_for_cdp(url: str, timeout: int) -> None:
 
 async def start_browser(
     args: argparse.Namespace,
-) -> tuple[Playwright, BrowserContext, PlaywrightBrowser, Path | None]:
+) -> tuple[Playwright, BrowserContext, PlaywrightBrowser]:
     global CDP_URL
 
     playwright = await async_playwright().start()
-    temporary_profile: Path | None = None
     browser_context: BrowserContext | None = None
 
-    if args.profile_dir:
-        profile_dir = args.profile_dir.expanduser().resolve()
-        profile_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        temporary_profile = Path(tempfile.mkdtemp(prefix="magento-agent-"))
-        profile_dir = temporary_profile
-
-    CDP_URL = f"http://{CDP_HOST}:{args.cdp_port}"
-    chromium_args = [
-        f"--remote-debugging-port={args.cdp_port}",
-        "--remote-allow-origins=*",
-    ]
-
-    launch_options: dict[str, Any] = {
-        "headless": args.headless,
-        "args": chromium_args,
-    }
-
-    if args.channel:
-        launch_options["channel"] = args.channel
-    if args.executable_path:
-        launch_options["executable_path"] = str(args.executable_path.expanduser().resolve())
-    if args.proxy:
-        launch_options["proxy"] = {"server": args.proxy}
-    if args.user_agent:
-        launch_options["user_agent"] = args.user_agent
-    if args.viewport:
-        launch_options["viewport"] = args.viewport
-
     try:
+        profile_dir = (
+            args.profile_dir.expanduser().resolve()
+            if args.profile_dir
+            else (BASE_DIR.parent / ".chrome-profile").resolve()
+        )
+        profile_dir.mkdir(parents=True, exist_ok=True)
+
+        extension_dir = args.extension_dir.expanduser().resolve()
+        if not (extension_dir / "manifest.json").is_file():
+            raise FileNotFoundError(
+                f"QWFV manifest.json not found: {extension_dir}"
+            )
+
+        if args.headless:
+            raise ValueError("Task 5 requires headed Chromium")
+
+        if args.channel or args.executable_path:
+            raise ValueError(
+                "Task 5 requires Playwright bundled Chromium"
+            )
+
+        CDP_URL = f"http://{CDP_HOST}:{args.cdp_port}"
+        chromium_args = [
+            f"--remote-debugging-port={args.cdp_port}",
+            "--remote-allow-origins=*",
+            f"--disable-extensions-except={extension_dir}",
+            f"--load-extension={extension_dir}",
+        ]
+
+        launch_options: dict[str, Any] = {
+            "headless": False,
+            "args": chromium_args,
+            "viewport": args.viewport or {"width": 1440, "height": 900},
+        }
+
+        if args.proxy:
+            launch_options["proxy"] = {"server": args.proxy}
+        if args.user_agent:
+            launch_options["user_agent"] = args.user_agent
+
         # user_data_dir is a required positional argument in Playwright.
         browser_context = await playwright.chromium.launch_persistent_context(
             str(profile_dir),
@@ -449,14 +457,12 @@ async def start_browser(
         await wait_for_cdp(CDP_URL, args.cdp_startup_timeout)
         cdp_browser = await playwright.chromium.connect_over_cdp(CDP_URL)
 
-        return playwright, browser_context, cdp_browser, temporary_profile
+        return playwright, browser_context, cdp_browser
 
     except Exception:
         if browser_context is not None:
             await browser_context.close()
         await playwright.stop()
-        if temporary_profile:
-            shutil.rmtree(temporary_profile, ignore_errors=True)
         raise
 
 
@@ -735,7 +741,29 @@ def parse_args() -> argparse.Namespace:
         default=int(os.getenv("MAGENTO_CDP_PORT", "9222")),
     )
     parser.add_argument("--cdp-startup-timeout", type=int, default=int(os.getenv("MAGENTO_CDP_STARTUP_TIMEOUT", "20")))
-    parser.add_argument("--profile-dir", type=Path, default=os.getenv("MAGENTO_PROFILE_DIR"))
+    parser.add_argument(
+        "--profile-dir",
+        type=Path,
+        default=Path(
+            os.getenv(
+                "QWFV_PROFILE_DIR",
+                os.getenv("MAGENTO_PROFILE_DIR", str(BASE_DIR.parent / ".chrome-profile")),
+            )
+        ),
+    )
+    parser.add_argument(
+        "--extension-dir",
+        type=Path,
+        default=Path(os.getenv(
+            "QWFV_EXTENSION_DIR",
+            str(
+                BASE_DIR.parent
+                / "extensions"
+                / "qwfv-integration-chrome-extension-1.0.0"
+            ),
+        )),
+        help="Path to unpacked QWFV extension",
+    )
     parser.add_argument("--channel", choices=("chrome", "msedge"), default=os.getenv("MAGENTO_CHANNEL"))
     parser.add_argument("--executable-path", type=Path, default=os.getenv("MAGENTO_EXECUTABLE_PATH"))
     parser.add_argument(
@@ -745,7 +773,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--proxy", default=os.getenv("MAGENTO_PROXY"))
     parser.add_argument("--user-agent", default=os.getenv("MAGENTO_USER_AGENT"))
-    parser.add_argument("--viewport", type=parse_viewport, default=os.getenv("MAGENTO_VIEWPORT"))
+    parser.add_argument(
+        "--viewport",
+        type=parse_viewport,
+        default=parse_viewport(os.getenv("MAGENTO_VIEWPORT", "1440x900")),
+    )
     parser.add_argument("--cookies", type=Path, default=os.getenv("MAGENTO_COOKIES"))
     parser.add_argument("--stealth-js", type=Path, default=os.getenv("MAGENTO_STEALTH_JS"))
     parser.add_argument("--model", default=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"))
@@ -1032,10 +1064,8 @@ async def main() -> None:
     browser_context: BrowserContext | None = None
     cdp_browser: PlaywrightBrowser | None = None
     browser_use: Browser | None = None
-    temporary_profile: Path | None = None
-
     try:
-        playwright, browser_context, cdp_browser, temporary_profile = await start_browser(args)
+        playwright, browser_context, cdp_browser = await start_browser(args)
         CDP_BROWSER = cdp_browser
         browser_use = await connect_browser_use()
         print("Browser-Use connected to the Playwright browser over CDP.")
@@ -1069,8 +1099,6 @@ async def main() -> None:
             await browser_context.close()
         if playwright is not None:
             await playwright.stop()
-        if temporary_profile is not None:
-            shutil.rmtree(temporary_profile, ignore_errors=True)
 
     save_results(results, output_path)
     print(f"Results saved: {output_path}")

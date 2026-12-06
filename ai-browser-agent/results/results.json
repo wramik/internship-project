@@ -1,0 +1,80 @@
+[
+  {
+    "url": "https://www.panini.de",
+    "platform": "Magento",
+    "cloudflare": false,
+    "cloudflare_markers": [],
+    "status": "completed",
+    "agent_success": true,
+    "cart_add_attempted": true,
+    "cart_verified": true,
+    "cart_item_count": 1,
+    "cart_line_count": 1,
+    "cart_summary_count": 1,
+    "checkout_reached": true,
+    "cart_status": "verified",
+    "error": null,
+    "final_result": "{\"platform\": \"Magento\", \"cloudflare\": false, \"online_store\": true, \"page_loaded\": true, \"cart_add_attempted\": true, \"cart_verified\": true, \"cart_item_count\": 1, \"checkout_reached\": true, \"error\": null, \"description\": \"Inspected the open page: Panini.de homepage (CMS page, cms-index-index) on Magneto 2 (static/version1795421074, requirejs, mage-cache-storage, form_key cookie); no Cloudflare challenge present. Dismissed the Cookiebot consent banner via 'Alle Cookies akzeptieren'. Opened the DFB Sammelkollektionen listing and chose the in-stock simple product '2026 Panini INTL DFB - Blaster Box' (SKU 400003BOX6_DE01, 39,99 €, VERFÜGBAR, no configurable options). Clicked 'IN DEN WARENKORB' once with qty 1; page showed 'Sie haben ... in Ihren Warenkorb gelegt.' and counter 1. verify_magento_cart returned found=true, in_cart=true, summary_count=1, items_count=1. Opened the cart (checkout/cart) confirming the product, clicked 'ZUR KASSE' and reached the Magento checkout shipping step (checkout/#shipping) with the LIEFERADRESSE form (E-Mail-Adresse, Vorname, Nachname, Straße, Land, Bundesland, Stadt, PLZ, Telefonnummer). No personal data entered; form left empty and scrolled into view.\"}",
+    "cart": {
+      "found": true,
+      "in_cart": true,
+      "summary_count": 1,
+      "items_count": 1,
+      "items": [
+        {
+          "product_type": "simple",
+          "options": [],
+          "qty": 1,
+          "item_id": "118264633",
+          "configure_url": "https://www.panini.de/shp_deu_de/checkout/cart/configure/id/118264633/product_id/338371/",
+          "is_visible_in_site_visibility": true,
+          "product_id": "338371",
+          "product_name": "2026 Panini ​INTL DFB - Blaster Box",
+          "product_sku": "400003BOX6_DE01",
+          "product_url": "https://www.panini.de/shp_deu_de/2026-panini-intl-dfb-blaster-box-400003box6-de01.html",
+          "product_has_url": true,
+          "product_price": "\n\n    <span class=\"price-excluding-tax\" data-label=\"Exkl.&#x20;Steuern\">\n            <span class=\"minicart-price\">\n            <span class=\"price\">39,99 €</span>        </span>\n\n        </span>\n",
+          "product_price_value": 39.99,
+          "product_image": {
+            "src": "https://www.panini.de/media/catalog/product/2/0/2026-panini-_intl-dfb-blaster-box.jpg?width=90&height=90&canvas=90,90&quality=80&bg-color=255,255,255&fit=bounds",
+            "alt": "2026 Panini ​INTL DFB - Blaster Box",
+            "width": 90,
+            "height": 90
+          },
+          "canApplyMsrp": false,
+          "message": "",
+          "product_original_price": "<span class=\"price\">39,99 €</span>",
+          "product_original_price_value": 39.99,
+          "product_discount_price": 0,
+          "product_subtotal_price": "<span class=\"price\">39,99 €</span>",
+          "ampromo_rule_id": null,
+          "ampromo_show_discount": true,
+          "datalayer": {
+            "item_name": "2026_panini_​intl_dfb_-_blaster_box",
+            "item_id": "400003BOX6_DE01",
+            "price": 39.99,
+            "discount": "-",
+            "item_brand": "-",
+            "index": 0,
+            "promo_id": "no_promo",
+            "item_category": "collectibles",
+            "item_category2": "foot",
+            "item_category3": "2026_panini_intl_germany_men's_national_team_tch",
+            "item_category4": "album_and_packets",
+            "label": "no_tag",
+            "product_availability": "available",
+            "percentage_discount": "-",
+            "type": "simple",
+            "product_sku": "400003BOX6_DE01",
+            "quantity": 1
+          },
+          "ds_top_level_sku": "400003BOX6_DE01"
+        }
+      ],
+      "subtotal": "39.9900",
+      "page_url": "https://www.panini.de/shp_deu_de/checkout/#shipping"
+    },
+    "screenshot": "checkout_screenshots\\01_panini.de.png",
+    "agent_reported_checkout_reached": true
+  }
+]

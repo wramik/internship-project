@@ -1,25 +1,40 @@
-﻿.env
+# Environment secrets
+.env
 .env.*
 !.env.example
 
-.venv/
-.idea/
+# Python
 __pycache__/
-.pytest_cache/
 *.py[cod]
+.pytest_cache/
+.venv/
+venv/
 
-*.zip
-*.webm
-*.png
-*.log
+# Runtime browser profile, screenshots, and generated media
+.chrome-profile/
+.chrome-profile-*/
+videos/
+video/
+uploads/
+checkout_screenshots/
+magento_agent_checkout_screenshots/
+magento_agent_results.json
 
-input*.csv
-*.csv.old
-test.txt
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
 
-/video/*
-!/video/.gitkeep
 
-/ai-browser-agent/browser-profile/
-/ai-browser-agent/results/
-/ai-browser-agent/checkout_screenshots/
+# Temporary directories and browser profiles
+.qwf-profile/
+.qwf-profile-*/
+browser-profile/
+**/browser-profile/
+temp/
+tmp/
+.temp/
+.tmp/
+**/temp/
+**/tmp/

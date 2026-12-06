@@ -5,16 +5,21 @@ import urllib.parse
 from pathlib import Path
 
 
-def UploadVideo(server_url, video_path, company_name):
+def UploadVideoDetails(server_url, video_path, company_name):
+    """Upload a recording and return both original and processed URLs.
+
+    The web service stores the original video before processing it. If
+    processing fails afterwards, its error response still contains the
+    original video_url; that is enough for Task 5's video-available check.
+    """
     if not os.path.isfile(video_path):
-        print(f"Video file not found: {video_path}")
-        return None
+        message = f"Video file not found: {video_path}"
+        print(message)
+        return {"error": message}
 
     url = f"{server_url.rstrip('/')}/upload"
-
-    # Ищем sidecar рядом с видео:
-    # Tech Corp.webm -> Tech Corp.zoom.json
     zoom_json_path = Path(video_path).with_suffix(".zoom.json")
+    zoom_file = None
 
     try:
         with open(video_path, "rb") as video_file:
@@ -22,7 +27,7 @@ def UploadVideo(server_url, video_path, company_name):
                 "video": (
                     os.path.basename(video_path),
                     video_file,
-                    "video/webm"
+                    "video/webm",
                 )
             }
 
@@ -31,45 +36,77 @@ def UploadVideo(server_url, video_path, company_name):
                 files["zoom_json"] = (
                     zoom_json_path.name,
                     zoom_file,
-                    "application/json"
+                    "application/json",
                 )
-            else:
-                zoom_file = None
 
             try:
                 response = requests.post(
                     url,
                     files=files,
                     data={"company_name": company_name},
-                    timeout=120
+                    timeout=120,
                 )
             finally:
                 if zoom_file is not None:
                     zoom_file.close()
 
-        response.raise_for_status()
-        result = response.json()
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
 
-        video_url = result.get("video_url")
-        processed_video_url = result.get("processed_video_url")
+        video_url = payload.get("video_url")
+        processed_video_url = payload.get("processed_video_url")
+
+        if response.status_code >= 400 and not video_url:
+            response.raise_for_status()
+
+        if not video_url:
+            message = payload.get("error") or "Server response does not contain video_url"
+            print(message)
+            return {"error": message}
+
+        processing_error = None
+        if response.status_code >= 400:
+            processing_error = (
+                payload.get("details")
+                or payload.get("error")
+                or f"Server returned HTTP {response.status_code}"
+            )
+
+        print(f"Video uploaded: {video_url}")
+        if processed_video_url:
+            print(f"Processed video: {processed_video_url}")
+        elif processing_error:
+            print(f"Video was uploaded, but server-side processing failed: {processing_error}")
+        else:
+            print("Video was uploaded; server did not return a processed URL.")
 
         if zoom_json_path.is_file():
             print(f"Zoom events uploaded: {zoom_json_path}")
-        else:
-            print("No zoom JSON found; video will be processed without zoom.")
 
-        if not processed_video_url:
-            print("Server did not return processed video URL")
-            return None
-
-        print(f"Video uploaded: {video_url}")
-        print(f"Processed video: {processed_video_url}")
-
-        return processed_video_url
+        return {
+            "video_url": video_url,
+            "processed_video_url": processed_video_url,
+            "processing_error": processing_error,
+        }
 
     except requests.RequestException as error:
-        print(f"Video upload failed: {error}")
+        message = f"Video upload failed: {error}"
+        print(message)
+        return {"error": message}
+    except OSError as error:
+        message = f"Could not read video or zoom sidecar: {error}"
+        print(message)
+        return {"error": message}
+
+
+def UploadVideo(server_url, video_path, company_name):
+    """Backward-compatible upload helper returning the processed URL."""
+    result = UploadVideoDetails(server_url, video_path, company_name)
+    if not result:
         return None
+    return result.get("processed_video_url")
 
 
 def GetVideoURL(server_url, company_name):

@@ -1,4 +1,2 @@
-playwright
-browser-use==1.0.6
-requests
-python-dotenv
+# Host-side dependencies for the browser automation client.
+-r requirements.txt

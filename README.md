@@ -1,393 +1,188 @@
+# Internship Task 5 — QWFV Magento Checkout Address Recording
 
-# Zoom Video Processing
+This project records the postal-address entry on Magento checkout pages using the QWFV Chrome extension. It reuses the PostgreSQL company data, Impressum extraction, Magento cart-to-checkout automation, and video-upload service from the previous tasks.
 
-A Camtasia-style zoom effect for recorded videos using FFmpeg.
+The Task 5 runner is `capture_address_video.py`. The deterministic address-entry scenario is implemented in `address_entry.py`.
 
-## Features
+## What the tool does
 
-- Press `F5` to zoom in/out during recording.
-- Supports programmatic zoom via `window.__zoomAt(x, y)`.
-- Saves zoom events to a `.zoom.json` sidecar file.
-- Applies smooth zoom-in, hold, and zoom-out effects.
-- Supports multiple zoom events and open-ended zoom.
-- Automatically processes uploaded videos in Docker.
-- Stores original and processed video URLs in PostgreSQL.
+For each company that does not yet have a non-empty `videos.video_url`, the runner:
+
+1. Reads the company and its address from PostgreSQL.
+2. If postcode, city, street, or house number is missing, runs the Task 3 Impressum extraction and fills only the missing address columns.
+3. Marks an address that remains incomplete with `status = 3` and skips the company.
+4. Starts the Playwright-bundled Chromium with a persistent profile and the unpacked QWFV extension.
+5. Reuses the Task 4 Magento agent to add a product and reach checkout.
+6. Waits until the checkout postal-address field is visible and scrolls it into view.
+7. Starts a page-level Screencast, with pointer and interaction annotations enabled.
+8. Selects Deutschland, enters the postcode, checks city autofill, selects a city suggestion when needed, selects a street suggestion, and enters the house number.
+9. Stops the recording, uploads the original video through `POST /upload`, and updates the company status.
+10. Writes per-company outcomes to `results.json` (or the path passed with `--output`).
+
+The order is never submitted. The script does not fill unrelated name, email, or phone fields unless the checkout implementation itself requires them to expose the address form.
 
 ## Requirements
 
-- Python 3
-- Docker and Docker Compose
-- FFmpeg
+- Python 3.11 or newer for the current pinned `browser-use==1.0.6` dependency. The Task 5 brief states Python 3.9+, but the reused Task 4 agent dependency has a newer Python minimum.
+- Docker Desktop with Docker Compose.
+- Playwright's bundled Chromium (not system Chrome or Edge).
+- The QWFV unpacked Chrome extension.
+- A valid DeepSeek API key for the reused Task 4 Browser-Use agent; it is also used by the Impressum fallback when address fields are missing.
 
-## Run
+The Task 5 recording uses Playwright `1.63.0`. The extension is loaded by `launch_persistent_context()` and stays in the persistent profile between runs. Apache `mod_wsgi` is intentionally kept in `requirements-server.txt` and is installed only by the Linux Docker build; it is not required on the Windows machine running Chromium.
 
-Start the application:
+## 1. Prepare the Python environment (Windows PowerShell)
 
-```bash
-docker compose up -d --build
-```
+Run these commands from the project root:
 
-Record and upload videos:
-
-```bash
-python capture_video.py --server http://localhost:8000
-```
-
-Process a video manually:
-
-```bash
-python apply_zoom.py --video "video/example.webm"
-```
-
-Preview the FFmpeg command without processing:
-
-```bash
-python apply_zoom.py --video "video/example.webm" --dry-run
-```
-
-Run tests:
-
-```bash
-python -m pytest -q
-```
-
-Stop the application:
-
-```bash
-docker compose down
-```
-
-## Company Data Enrichment
-
-### Upload Companies
-
-Open the upload page in your browser:
-
-```text
-http://localhost:8000/upload_companies
-```
-
-Select a CSV file and upload it.
-
-Companies are imported into PostgreSQL. Re-importing the same CSV does not duplicate records or overwrite enrichment results.
-
-### Enrich Companies
-
-Run the enrichment script:
-
-```bash
-docker compose exec web python enrich_companies.py
-```
-
-The script automatically selects companies that have not been successfully processed and:
-
-- Opens each company's website.
-- Finds the Impressum/Imprint page.
-- Extracts visible page text.
-- Optimizes the text to reduce token usage.
-- Sends the text to DeepSeek for legal data extraction.
-- Saves the extracted information and processing status in PostgreSQL.
-
-Each company is processed individually. Errors do not stop the remaining batch.
-
-### Enrich a Specific Company
-
-```bash
-docker compose exec web python enrich_companies.py --company "Example GmbH"
-```
-
-### Limit the Number of Companies
-
-```bash
-docker compose exec web python enrich_companies.py --limit 10
-```
-
-### Process Companies by Status
-
-```bash
-docker compose exec web python enrich_companies.py --status 3
-```
-
-### View Company Data
-
-Open the list of companies:
-
-```text
-http://localhost:8000/companies
-```
-
-View a specific company:
-
-```text
-http://localhost:8000/companies/Example%20GmbH
-```
-
-Filter companies by status:
-
-```text
-http://localhost:8000/companies?status=0
-```
-
-## AI Browser Agent
-
-AI-агент для автоматизированной проверки интернет-магазинов Magento. Скрипт получает список сайтов, запускает Chromium через Playwright и подключает Browser-Use к этому же браузеру через Chrome DevTools Protocol (CDP). DeepSeek используется как языковая модель агента.
-
-### Features
-
-- Reads URLs from a text file: one URL per line.
-- Ignores empty lines and lines starting with `#`.
-- Adds `https://` to URLs without a scheme.
-- Launches a persistent Chromium context and exposes it through CDP.
-- Connects Browser-Use to the same browser session.
-- Detects the page type and shop platform.
-- Detects Cloudflare challenges and records blocked websites without attempting to bypass protection.
-- Identifies non-Magento platforms, including Shopify, WooCommerce, Shopware and JTL.
-- Dismisses obstructing cookie banners and other overlays where possible.
-- Attempts to add exactly one product to the cart on accessible Magento stores.
-- Verifies the Magento cart using the `mage-cache-storage` entry in `localStorage`.
-- Independently checks the cart after the agent finishes; the agent's own success message is not treated as proof.
-- Proceeds to checkout only after the cart addition has been independently verified.
-- Saves a screenshot of the checkout page.
-- Writes a JSON result for each processed URL.
-
-The agent stops at the delivery/shipping form. It does not enter personal or payment information, submit an order, solve CAPTCHAs or bypass Cloudflare protection. For non-Magento stores, the Magento-specific cart check is not applicable.
-
-### Requirements
-
-- Python 3.11+
-- `browser-use==1.0.6`
-- Playwright
-- `python-dotenv`
-- DeepSeek API key
-- Playwright Chromium, or an installed Google Chrome / Microsoft Edge browser
-
-Install the Python dependencies from the project directory:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-Install Playwright Chromium if you are not using an installed Chrome or Edge browser:
-
-```bash
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
 python -m playwright install chromium
 ```
 
-### Configuration
+If PowerShell blocks activation, allow script activation for the current terminal session:
 
-Create a `.env` file in the project root (the parent directory of `ai-browser-agent`) and set the DeepSeek API key:
-
-```env
-DEEPSEEK_API_KEY=your_deepseek_api_key
-DEEPSEEK_MODEL=deepseek-flash
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
 ```
 
-`DEEPSEEK_API_KEY` is required. The default model is `deepseek-flash`; it can be changed with `DEEPSEEK_MODEL` or the `--model` argument.
+## 2. Prepare the QWFV extension
 
-The script loads the `.env` file before parsing environment-based defaults. By default, it looks for `.env` one directory above `magento_cart_agent.py`. A different file can be specified with `--env-file`.
-
-Do not commit `.env` or publish your API key.
-
-### URLs
-
-The default input file is `urls.txt` in the same directory as `magento_cart_agent.py`.
-
-Example:
+The project archive already contains the unpacked extension at:
 
 ```text
-https://example-store.de
-another-store.de
-# This line is ignored
-https://another-shop.com
+extensions/qwfv-integration-chrome-extension-1.0.0/
 ```
 
-Each non-empty line must contain one URL. Lines beginning with `#` are ignored. If a URL does not contain `://`, the script prepends `https://`.
+The directory must contain `manifest.json`. If the extension directory is missing, download the ZIP from:
 
-### Run
+<https://download.qaddress.com/test/qwfv-integration-chrome-extension-1.0.0.zip>
 
-Run the script from the `ai-browser-agent` directory:
+Then extract it so that `manifest.json` is directly inside the directory selected by `QWFV_EXTENSION_DIR` (not one directory deeper).
 
-```bash
-python magento_cart_agent.py --urls urls.txt
+## 3. Configure environment variables
+
+Create a local `.env` file:
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
 ```
 
-Or specify paths from the project root:
+Set the PostgreSQL credentials and `DEEPSEEK_API_KEY`. The key is used by the reused Task 4 Browser-Use agent and by Impressum extraction when needed. Do not commit `.env` or put secrets into source files.
 
-```bash
-python ai-browser-agent/magento_cart_agent.py --urls ai-browser-agent/urls.txt
+Important settings:
+
+| Variable | Purpose | Default in `.env.example` |
+|---|---|---|
+| `DB_HOST` | PostgreSQL host used by the local Task 5 runner | `127.0.0.1` |
+| `DB_PORT` | PostgreSQL host port used by the local Task 5 runner | `5432` |
+| `DB_HOST_PORT` | Host port published by Docker for PostgreSQL | `5432` |
+| `DB_NAME` | Database name | `db` |
+| `DB_USER` / `DB_PASSWORD` | Database credentials | Configure locally |
+| `DEEPSEEK_API_KEY` | Key for the Browser-Use DeepSeek model and Impressum fallback | Configure locally |
+| `DEEPSEEK_MODEL` | DeepSeek model | `deepseek-chat` |
+| `SERVER_URL` | Base URL of the upload service | `http://127.0.0.1:8000` |
+| `QWFV_EXTENSION_DIR` | Directory containing `manifest.json` | Project extension directory |
+| `QWFV_PROFILE_DIR` | Persistent Chromium profile | `.chrome-profile` |
+| `VIDEO_DIR` | Local recording directory | `videos` |
+| `QWFV_VIDEO_WIDTH` / `QWFV_VIDEO_HEIGHT` | Maximum Screencast dimensions | `1280` / `720` |
+
+If host port `5432` is already in use, choose another free port (for example `5433`) for both `DB_PORT` and `DB_HOST_PORT` in `.env`. The web-service container continues to use PostgreSQL's internal port `5432`.
+
+## 4. Start PostgreSQL and the upload service
+
+```powershell
+docker compose up -d --build
+docker compose ps
+Invoke-RestMethod http://127.0.0.1:8000/health
 ```
 
-By default, the browser opens in headed mode. To run it without a visible browser window:
+The health endpoint must return a JSON status of `ok` and confirm the database connection. The Compose file publishes the database only on localhost and publishes the Flask upload service at port `8000`.
 
-```bash
-python magento_cart_agent.py --urls urls.txt --headless
+To inspect service logs:
+
+```powershell
+docker compose logs -f db web
 ```
 
-### Command-line Options
+## 5. Run Task 5
 
-Show all available options:
+Process one selected company:
 
-```bash
-python magento_cart_agent.py --help
+```powershell
+python .\capture_address_video.py --company "ACME GmbH" --limit 1 --stop-on-first
 ```
 
-Use a different input file:
+Process the next pending company rows in database order:
 
-```bash
-python magento_cart_agent.py --urls other_urls.txt
+```powershell
+python .\capture_address_video.py --limit 5 --stop-on-first
 ```
 
-Set the maximum number of Browser-Use steps per website:
+Process all companies without an available video:
 
-```bash
-python magento_cart_agent.py --max-steps 20
+```powershell
+python .\capture_address_video.py
 ```
 
-Set the agent timeout in seconds:
+The browser is headed and visible. Do not close the Chromium window while the script is running. Do not open the same `.chrome-profile` directory in another Chrome/Chromium process at the same time.
 
-```bash
-python magento_cart_agent.py --timeout 300
-```
-
-Stop after the first independently verified cart addition:
-
-```bash
-python magento_cart_agent.py --stop-on-success
-```
-
-Use the installed Google Chrome or Microsoft Edge:
-
-```bash
-python magento_cart_agent.py --channel chrome
-python magento_cart_agent.py --channel msedge
-```
-
-Use a custom persistent browser profile:
-
-```bash
-python magento_cart_agent.py --profile-dir ./browser-profile
-```
-
-When `--profile-dir` is not provided, the script creates a temporary browser profile and removes it during cleanup. It does not use a permanent `browser-profile` directory by default.
-
-Other supported options include:
+### Useful command-line options
 
 | Option | Description |
 |---|---|
-| `--env-file` | Path to the environment file |
-| `--cdp-port` | CDP port (default: `9222`) |
-| `--cdp-startup-timeout` | Time to wait for the CDP endpoint |
-| `--profile-dir` | Persistent browser profile directory |
-| `--channel` | Installed browser: `chrome` or `msedge` |
-| `--executable-path` | Path to a browser executable |
-| `--headless` / `--no-headless` | Enable or disable headless mode |
-| `--proxy` | Proxy server |
-| `--user-agent` | Custom User-Agent |
-| `--viewport` | Browser viewport, for example `1365x900` |
-| `--cookies` | JSON file containing browser cookies |
-| `--stealth-js` | JavaScript file added as an initialization script |
-| `--model` | DeepSeek model name |
-| `--timeout` | Agent timeout in seconds |
-| `--max-steps` | Maximum agent steps per URL |
-| `--stop-on-success` | Stop after the first independently verified cart addition |
-| `--screenshot-dir` | Screenshot output directory |
-| `--output` | JSON results file |
+| `--company` | Process only the company with this exact name |
+| `--limit` | Maximum number of pending companies to process |
+| `--extension-dir` | Override the unpacked QWFV extension directory |
+| `--profile-dir` | Override the persistent Chromium profile directory |
+| `--server` | Override the upload-service base URL |
+| `--video-dir` | Override the local video output directory |
+| `--width` / `--height` | Screencast maximum dimensions |
+| `--stop-on-first` | Stop the batch after the first unsuccessful company |
+| `--env-file` | Load settings from a different dotenv file |
+| `--output` | Change the per-company JSON results path |
+| `--timeout` / `--max-steps` | Configure the reused Task 4 browser agent |
 
-`--channel` and `--executable-path` cannot be used together.
+## 6. Outputs and database behaviour
 
-### Environment Variables
+- Original recordings are written as `.webm` files under `VIDEO_DIR`.
+- The upload service stores the original video URL in `videos.video_url` and, when processing succeeds, stores a separate `videos.processed_video_url`.
+- The Task 5 `results.json` records `company_name`, `status`, `video_path`, `video_url`, `processed_video_url`, `address_source`, `country`, `city_autofilled`, `street_suggested`, and error information when available.
+- A company is skipped on subsequent runs when a `videos` row contains a non-empty `video_url`.
+- Existing non-empty address columns are not overwritten by Impressum extraction.
+- An address that remains incomplete is marked with `companies.status = 3` and is not recorded.
+- A successfully uploaded recording sets `companies.status = 0`.
 
-The following environment variables can be used to configure the script:
+The original video URL and the processed video URL are kept separate. The original URL is the value used to decide whether a company already has an available video, as required by Task 5.
 
-| Variable | Description |
-|---|---|
-| `DEEPSEEK_API_KEY` | Required DeepSeek API key |
-| `DEEPSEEK_MODEL` | DeepSeek model (default: `deepseek-flash`) |
-| `MAGENTO_URLS` | Input URL file |
-| `MAGENTO_CDP_PORT` | CDP port |
-| `MAGENTO_CDP_STARTUP_TIMEOUT` | CDP startup timeout |
-| `MAGENTO_PROFILE_DIR` | Persistent browser profile directory |
-| `MAGENTO_CHANNEL` | Installed browser channel |
-| `MAGENTO_EXECUTABLE_PATH` | Browser executable path |
-| `MAGENTO_HEADLESS` | Headless mode (`1`, `true`, `yes` or `on`) |
-| `MAGENTO_PROXY` | Proxy server |
-| `MAGENTO_USER_AGENT` | Custom User-Agent |
-| `MAGENTO_VIEWPORT` | Viewport size, for example `1365x900` |
-| `MAGENTO_COOKIES` | Cookies JSON file |
-| `MAGENTO_STEALTH_JS` | Initialization JavaScript file |
-| `MAGENTO_TIMEOUT` | Agent timeout in seconds |
-| `MAGENTO_MAX_STEPS` | Maximum agent steps per URL |
-| `MAGENTO_SCREENSHOT_DIR` | Screenshot output directory |
-| `MAGENTO_OUTPUT` | JSON results file |
+## 7. Tests
 
-### Magento Cart Verification
+Run the project tests after installing `requirements.txt`:
 
-Magento stores client-side cart information in `localStorage` under the `mage-cache-storage` key.
-
-The custom Browser-Use tool `verify_magento_cart` reads this key from a browser tab belonging to the current website. The host check prevents cart data from a previously processed website from being mistaken for the current site's cart.
-
-The tool reports:
-
-- `found` — whether `mage-cache-storage` was found;
-- `in_cart` — whether the cart contains products;
-- `summary_count` — Magento's cart summary count;
-- `items_count` — number of cart line items;
-- `items` — cart item data.
-
-The script also reads the cart independently after the agent run. A successful agent response alone does not mean that the product was added successfully.
-
-For non-Magento platforms, the absence of `mage-cache-storage` is expected. The script records the detected platform and does not treat the missing Magento storage key as a Magento cart failure.
-
-### Cloudflare and Platform Detection
-
-If Cloudflare protection is detected (for example, a challenge page, CAPTCHA, `Just a moment`, `Attention Required`, challenge elements, Cloudflare cookies or an HTTP 403 response from a Cloudflare server), the URL is recorded as blocked. The agent does not attempt to bypass the protection.
-
-The script also detects common non-Magento platforms, including Shopify, WooCommerce, Shopware and JTL. Magento cart verification and checkout automation are performed only for Magento stores.
-
-### Results
-
-By default, the JSON results are saved to:
-
-```text
-results/results.json
+```powershell
+python -m pytest -q
 ```
 
-The output directory is created automatically when necessary. Each URL receives an individual result containing fields such as:
+The Task 5 unit tests cover address validation, city-autofill checks, suggestion selection, and upload-response handling. Browser behaviour, extension autocomplete, the target shop's checkout DOM, and the complete server/database path still require a real end-to-end run.
 
-- `url` — processed website URL;
-- `platform` — detected shop platform;
-- `cloudflare` and `cloudflare_markers` — Cloudflare detection result and markers;
-- `status` — processing status;
-- `agent_success` — Browser-Use execution result;
-- `cart_add_attempted` — whether the agent attempted to add a product;
-- `cart_verified` — whether the cart was independently verified;
-- `cart_item_count`, `cart_line_count`, `cart_summary_count` — cart counts;
-- `checkout_reached` — whether checkout was reached;
-- `error` — error description, if any;
-- `final_result` — final response returned by the agent;
-- `cart` — independently read cart data;
-- `screenshot` — saved checkout screenshot path, if available.
+## 8. Clean reruns
 
-### Checkout Screenshots
+The persistent profile is stored in `.chrome-profile`. It retains browser cookies and extension state between runs. To start from a clean browser profile, first close the Task 5 browser and then remove the profile directory:
 
-Screenshots are saved to:
-
-```text
-checkout_screenshots/
+```powershell
+Remove-Item -Recurse -Force .\.chrome-profile
 ```
 
-The default filename contains the URL sequence number and website domain, for example:
+This does not delete database records or video files. Do not remove the profile while Chromium is running.
 
-```text
-checkout_screenshots/01_example-store.de.png
-```
+## Notes
 
-A screenshot is taken by the Python script after a verified cart addition and successful navigation to checkout.
-
-### Safety
-
-- Keep the DeepSeek API key in `.env` or an environment variable.
-- Do not commit `.env`, cookie files or browser profile data.
-- The script does not enter personal information or payment details.
-- The script does not submit orders.
-- Cloudflare and CAPTCHA protections are reported as blockers and are not bypassed.
+- Use Playwright's bundled Chromium. Do not pass `--channel chrome` or `--channel msedge`.
+- Use the persistent browser context; `browser.new_context()` does not load the unpacked extension.
+- The Screencast starts only after the checkout address form is visible. It is not combined with context-level `record_video_dir` recording.
+- `results.json` is generated by a real run. No fabricated company run or video URL is included in the repository.

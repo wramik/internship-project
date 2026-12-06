@@ -1,10 +1,9 @@
 Flask
 psycopg2
-mod_wsgi
 requests
 beautifulsoup4
 lxml
 python-dotenv
 
 browser-use==1.0.6
-playwright
+playwright==1.63.0

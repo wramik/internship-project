@@ -97,19 +97,29 @@ def fetch_page(url):
         return None
 
 def find_impressum_url(html, base_url):
-
     soup = BeautifulSoup(html, "html.parser")
 
-    for link in soup.find_all("a", href=True):
-        link_text = link.get_text(strip=True).lower()
+    legal_link_terms = (
+        "impressum",
+        "imprint",
+        "wichtige daten",
+        "wichtigen daten",
+        "wichtigsten daten",
+        "wichtigen-daten",
+        "wichtigsten-daten",
+        "company information",
+    )
 
-        if link_text in ("impressum", "imprint"):
+    for link in soup.find_all("a", href=True):
+        link_text = link.get_text(" ", strip=True).lower()
+
+        if any(term in link_text for term in legal_link_terms):
             return urljoin(base_url, link["href"])
 
     for link in soup.find_all("a", href=True):
         href = link["href"].lower()
 
-        if "impressum" in href or "imprint" in href:
+        if any(term in href for term in legal_link_terms):
             return urljoin(base_url, link["href"])
 
     return None
@@ -337,6 +347,10 @@ def save_company_data(company_id, legal_data, impressum_url, status, company_nam
                 impressum_url = %s,
                 legal_name = %s,
                 postal_address = %s,
+                postcode = COALESCE(NULLIF(BTRIM(postcode), ''), %s),
+                city = COALESCE(NULLIF(BTRIM(city), ''), %s),
+                street = COALESCE(NULLIF(BTRIM(street), ''), %s),
+                house_no = COALESCE(NULLIF(BTRIM(house_no), ''), %s),
                 handelsregister = %s,
                 vat_number = %s,
                 phone = %s,
@@ -351,6 +365,10 @@ def save_company_data(company_id, legal_data, impressum_url, status, company_nam
                 impressum_url,
                 legal_data.get("company_name") or company_name,
                 postal_address,
+                address.get("postcode"),
+                address.get("city"),
+                address.get("street"),
+                address.get("house_no"),
                 legal_data.get("handelsregister"),
                 legal_data.get("vat_number"),
                 legal_data.get("phone"),

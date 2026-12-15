@@ -309,16 +309,11 @@ async def inspect_current_site(browser: PlaywrightBrowser, url: str) -> dict[str
         if challenge.get(field):
             markers.append(marker)
 
-    try:
-        context = page.context
-        cookies = await context.cookies([url])
-        cookie_names = {str(cookie.get("name", "")).lower() for cookie in cookies}
-        if "__cf_bm" in cookie_names:
-            markers.append("cookie: __cf_bm")
-        if "cf_clearance" in cookie_names:
-            markers.append("cookie: cf_clearance")
-    except Exception:
-        pass
+    # Cloudflare cookies are not proof of an active challenge.
+    # __cf_bm is commonly present during normal browsing, while
+    # cf_clearance can indicate that a challenge was already passed.
+    # Only an actual challenge page or a Cloudflare HTTP 403 should block
+    # processing (the latter is detected by add_cloudflare_response_marker).
 
     signals = info.get("signals", {})
     platform = "unknown"

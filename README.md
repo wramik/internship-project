@@ -1,547 +1,382 @@
+# Internship Project
 
-# Zoom Video Processing
+A Docker-based application for company data enrichment, Magento browser automation, checkout address recording, and video processing.
 
-A Camtasia-style zoom effect for recorded videos using FFmpeg.
+## What the project does
 
-## Features
-
-- Press `F5` to zoom in/out during recording.
-- Supports programmatic zoom via `window.__zoomAt(x, y)`.
-- Saves zoom events to a `.zoom.json` sidecar file.
-- Applies smooth zoom-in, hold, and zoom-out effects.
-- Supports multiple zoom events and open-ended zoom.
-- Automatically processes uploaded videos in Docker.
-- Stores original and processed video URLs in PostgreSQL.
+- Imports company records from CSV into PostgreSQL.
+- Extracts company and address information from Impressum pages using DeepSeek.
+- Automates Magento stores with a browser agent and checks whether a product was added to the cart.
+- Uses the QWFV browser extension to demonstrate address autocomplete on Magento checkout.
+- Records the checkout address interaction and uploads the video to the Flask service.
+- Processes uploaded videos with FFmpeg and stores video information in PostgreSQL.
 
 ## Requirements
 
-- Python 3
-- Docker and Docker Compose
-- FFmpeg
+- Docker Desktop with Docker Compose.
+- A `.env` file in the project root.
+- A DeepSeek API key if company enrichment needs to use the AI extraction step.
+- A browser for opening the application and the noVNC screen.
 
-## Run
+The Docker image installs Python, Chromium, Playwright, FFmpeg, Apache, Xvfb, Fluxbox, x11vnc, and noVNC.
 
-Start the application:
+## Configuration
 
-```bash
-docker compose up -d --build
-```
-
-Record and upload videos:
-
-```bash
-python capture_video.py --server http://localhost:8000
-```
-
-Process a video manually:
-
-```bash
-python apply_zoom.py --video "video/example.webm"
-```
-
-Preview the FFmpeg command without processing:
-
-```bash
-python apply_zoom.py --video "video/example.webm" --dry-run
-```
-
-Run tests:
-
-```bash
-python -m pytest -q
-```
-
-Stop the application:
-
-```bash
-docker compose down
-```
-
-## Company Data Enrichment
-
-### Upload Companies
-
-Open the upload page in your browser:
-
-```text
-http://localhost:8000/upload_companies
-```
-
-Select a CSV file and upload it.
-
-Companies are imported into PostgreSQL. Re-importing the same CSV does not duplicate records or overwrite enrichment results.
-
-### Enrich Companies
-
-Run the enrichment script:
-
-```bash
-docker compose exec web python enrich_companies.py
-```
-
-The script automatically selects companies that have not been successfully processed and:
-
-- Opens each company's website.
-- Finds the Impressum/Imprint page.
-- Extracts visible page text.
-- Optimizes the text to reduce token usage.
-- Sends the text to DeepSeek for legal data extraction.
-- Saves the extracted information and processing status in PostgreSQL.
-
-Each company is processed individually. Errors do not stop the remaining batch.
-
-### Enrich a Specific Company
-
-```bash
-docker compose exec web python enrich_companies.py --company "Example GmbH"
-```
-
-### Limit the Number of Companies
-
-```bash
-docker compose exec web python enrich_companies.py --limit 10
-```
-
-### Process Companies by Status
-
-```bash
-docker compose exec web python enrich_companies.py --status 3
-```
-
-### View Company Data
-
-Open the list of companies:
-
-```text
-http://localhost:8000/companies
-```
-
-View a specific company:
-
-```text
-http://localhost:8000/companies/Example%20GmbH
-```
-
-Filter companies by status:
-
-```text
-http://localhost:8000/companies?status=0
-```
-
-## AI Browser Agent
-
-An AI-powered browser automation agent for testing Magento online stores.
-
-The agent uses Playwright to launch Chromium and Browser-Use to interact with websites through the Chrome DevTools Protocol (CDP). DeepSeek is used as the language model.
-
-### Features
-
-- Reads store URLs from a text file.
-- Automatically normalizes URLs and skips empty lines and comments.
-- Launches Chromium with a persistent browser profile.
-- Connects Browser-Use to the same browser session through CDP.
-- Uses AI to identify the website platform and interact with the store.
-- Attempts to add a product to the shopping cart.
-- Independently verifies the Magento cart using `mage-cache-storage` in local storage.
-- Detects Cloudflare challenges and inaccessible pages.
-- Identifies non-Magento platforms.
-- Navigates to checkout after successful cart verification.
-- Saves a screenshot of the checkout page using Python.
-- Stores individual website results in JSON format.
-
-The agent does not bypass Cloudflare challenges, enter personal or payment information, or submit orders.
-
-### Configuration
-
-Set the following variables in the root `.env` file:
+Create `.env` in the project root. At minimum, set the database values:
 
 ```env
+DB_NAME=videos
+DB_USER=video_user
+DB_PASSWORD=change_this_password
+
+# Optional: host port used to access PostgreSQL from Windows
+DB_HOST_PORT=5432
+
+# Required for Impressum extraction with DeepSeek
 DEEPSEEK_API_KEY=your_deepseek_api_key
 DEEPSEEK_MODEL=deepseek-chat
 ```
 
-The agent loads the `.env` file from the project root.
+Use the same database values that your project expects. Do not commit `.env` or publish API keys and passwords.
 
-### URLs
+Inside Docker Compose, the web container connects to PostgreSQL using host `db` and port `5432`. The database is exposed on `127.0.0.1:${DB_HOST_PORT}` on the host.
 
-Store URLs are configured in:
+## Start the application
 
-```text
-ai-browser-agent/urls.txt
+Run these commands from the project root:
+
+```powershell
+docker compose up -d --build
+docker compose ps
 ```
 
-Add one website URL per line:
+The application is available at:
 
-```text
-https://example-store.com
-https://another-store.com
+- Flask application: http://localhost:8000
+- noVNC browser screen: http://localhost:6080
+
+The PostgreSQL port is available on the host at `127.0.0.1`, using `DB_HOST_PORT` (default `5432`).
+
+To view logs:
+
+```powershell
+docker compose logs -f web
 ```
 
-Empty lines and lines beginning with `#` are ignored.
+To stop the containers:
 
-### Run
-
-Install all requirements:
-```python -m pip install -r requirements-client.txt
-python -m playwright install chromium
+```powershell
+docker compose down
 ```
 
-Run the agent from the project root:
+This keeps the named database and upload volumes. To remove the persistent data volumes as well, use `docker compose down -v`. **This permanently deletes the PostgreSQL data and uploaded files stored in those volumes.**
 
-```bash
-python ai-browser-agent/magento_cart_agent.py
+## Virtual display and noVNC
+
+The `web` container starts a virtual desktop automatically:
+
+- Xvfb creates display `:99` with a resolution of `1920x1080`.
+- Fluxbox provides a lightweight window manager.
+- Chromium runs in headed mode on that virtual display.
+- x11vnc shares the display.
+- noVNC makes the screen available in a browser at http://localhost:6080.
+
+Open the noVNC address to watch the browser while Task 5 is running. The VNC server is configured without a password, but Compose binds port `6080` to `127.0.0.1`, so it is intended for local access only. Do not expose this port publicly.
+
+The container sets `DISPLAY=:99` in its environment. When running browser automation inside the container, use the existing display. Do not use `xvfb-run`: it may start a separate virtual display instead of the one shown through noVNC.
+
+## Company data
+
+### Import companies
+
+Open the upload page:
+
+http://localhost:8000/upload_companies
+
+Select a CSV file and upload it. Company records are stored in PostgreSQL.
+
+### Enrich company information
+
+Run the enrichment script inside the web container:
+
+```powershell
+docker compose exec web python enrich_companies.py
 ```
 
-### Command-line Options
+Process one company:
 
-Specify a custom URL file:
-
-```bash
-python ai-browser-agent/magento_cart_agent.py --urls ai-browser-agent/urls.txt
+```powershell
+docker compose exec web python enrich_companies.py --company "Example GmbH"
 ```
 
-Set the maximum number of AI agent steps per website:
+Limit the number of companies:
 
-```bash
-python ai-browser-agent/magento_cart_agent.py --max-steps 20
+```powershell
+docker compose exec web python enrich_companies.py --limit 10
 ```
 
-Stop after the first independently verified cart addition:
+Process companies with a particular status:
 
-```bash
-python ai-browser-agent/magento_cart_agent.py --stop-on-success
+```powershell
+docker compose exec web python enrich_companies.py --status 3
 ```
 
-Display available options:
+The script visits company websites, looks for an Impressum/Imprint page, extracts its visible text, and uses DeepSeek to extract available company information. Results and processing status are saved in PostgreSQL. If a website cannot be accessed or the required information is absent, extraction may remain incomplete.
 
-```bash
-python ai-browser-agent/magento_cart_agent.py --help
-```
+### View companies
 
-### Results
+- Company list: http://localhost:8000/companies
+- Filter by status: http://localhost:8000/companies?status=0
 
-The agent saves its results to:
+## Magento browser agent (Task 4)
+
+The browser agent reads store URLs from `ai-browser-agent/urls.txt`, attempts to add a product to each Magento store's cart, independently checks the cart, and attempts to open checkout. It writes its results to:
 
 ```text
 ai-browser-agent/results/results.json
 ```
 
-The JSON report includes:
-
-- Website URL and detected platform.
-- Cloudflare detection and page availability.
-- Cart addition attempt and independent verification status.
-- Number of items in the cart.
-- Checkout status.
-- Errors and execution status.
-- Screenshot path, if checkout was reached after successful cart verification.
-
-Checkout screenshots are saved to:
+Checkout screenshots are saved under:
 
 ```text
 ai-browser-agent/checkout_screenshots/
 ```
 
-The browser's persistent profile is stored in:
+The agent does not bypass Cloudflare challenges, enter personal or payment information, or submit orders.
 
-```text
-ai-browser-agent/browser-profile/
-```
+The standalone client setup uses `requirements-client.txt` and Playwright's Chromium. Run it from the project root in a local Python environment if those client dependencies are not installed in the Docker image:
 
-
-## QWFV Checkout Address Recording (Task 5)
-
-Task 5 extends the Magento browser automation workflow: for each company that does not yet have an uploaded video, the script opens the store checkout, records the QWFV address autocomplete/autofill interaction, uploads the recording, and updates the company status.
-
-The existing sections above remain applicable:
-- **Company Data Enrichment** describes importing company data and extracting legal/address information from Impressum.
-- **AI Browser Agent** describes the Magento cart and checkout automation used by Task 5.
-- **Zoom Video Processing** describes the server-side processing applied to uploaded recordings.
-
-### Task 5 Features
-
-- Selects companies that do not have a non-empty `video_url` in the `videos` table.
-- Uses the address already stored in PostgreSQL; if postcode, city, street, or house number is missing, runs the Impressum extraction fallback.
-- Does not overwrite address fields that are already populated.
-- Launches Playwright's bundled Chromium with the unpacked QWFV extension in a persistent browser profile.
-- Reuses the browser automation agent to add a product to the cart and reach the Magento checkout address form.
-- Starts the screencast only after the address form is visible.
-- Shows the pointer and highlights mouse actions in the recording.
-- Selects `Deutschland`, enters the postcode, checks whether the city was autofilled, and otherwise types the city character by character and selects the QWFV suggestion.
-- Types the street character by character and selects its suggestion with a real mouse click.
-- Adds the house number to the street value (or uses a separate house-number field if available).
-- Does not submit the order.
-- Uploads the WebM recording to the existing Flask service and stores per-company results in JSON.
-
-### Requirements and Dependencies
-
-Use Python 3.9 or newer. The browser automation client uses the dependencies in `requirements-client.txt`, which includes the root `requirements.txt`. Playwright is pinned in the project requirements; install its matching Chromium browser.
-
-The Task 5 runner must execute on a machine with a graphical session because Chromium is launched in headed mode. Do not use the system Chrome/Edge channel for extension loading: the runner uses Playwright's bundled Chromium.
-
-Install the dependencies from the project root:
-
-```bash
-python -m venv .venv
-```
-
-Activate the environment:
-
-**Linux / macOS**
-```bash
-source .venv/bin/activate
-```
-
-**Windows PowerShell**
 ```powershell
-.venv\Scripts\Activate.ps1
-```
-
-Install Python packages and Chromium:
-
-```bash
-python -m pip install --upgrade pip
-pip install -r requirements-client.txt
+python -m pip install -r requirements-client.txt
 python -m playwright install chromium
+python ai-browser-agent/magento_cart_agent.py --urls ai-browser-agent/urls.txt
 ```
 
-### QWFV Chrome Extension
+Useful options:
 
-The project archive includes the unpacked extension at:
+```powershell
+python ai-browser-agent/magento_cart_agent.py --help
+python ai-browser-agent/magento_cart_agent.py --max-steps 20
+python ai-browser-agent/magento_cart_agent.py --stop-on-success
+```
+
+## QWFV checkout address recording (Task 5)
+
+Task 5 selects companies that do not yet have an uploaded video, opens a Magento checkout, records the QWFV address autocomplete interaction, and uploads the recording to the Flask service.
+
+The workflow:
+
+1. Selects a company that does not already have a non-empty uploaded `video_url`.
+2. Checks the address fields stored in PostgreSQL.
+3. If required address fields are missing, runs the Impressum extraction fallback. Existing non-empty address fields are preserved.
+4. Opens the store, adds a product to the cart, and navigates to checkout.
+5. Confirms that the checkout address form is visible and the QWFV extension is loaded.
+6. Starts the screen recording after the address form is ready.
+7. Selects Germany, enters the postcode, and checks whether the city is autofilled.
+8. If necessary, types the city and street and selects matching QWFV suggestions.
+9. Enters the house number, either in a separate field or after the street name.
+10. Stops the recording, uploads the WebM file, and updates the database after a successful upload.
+
+The script does not submit the order or intentionally fill unrelated checkout fields such as payment details.
+
+### QWFV extension
+
+The unpacked extension should be available at:
 
 ```text
 extensions/qwfv-integration-chrome-extension-1.0.0/
 ```
 
-The directory passed to the runner must contain `manifest.json` directly. The default extension path is already configured in `.env.example`.
+The configured extension directory must contain `manifest.json` directly. If the extension is not included in the project, download and extract it from:
 
-If the extension files are not present, download the extension ZIP from:
-
-```text
 https://download.qaddress.com/test/qwfv-integration-chrome-extension-1.0.0.zip
-```
 
-Extract it so that the resulting extension directory contains `manifest.json`, then set `QWFV_EXTENSION_DIR` or pass `--extension-dir`.
+The browser uses a persistent Chromium profile so that the extension can be loaded. The profile stores browser session data and should not be committed or shared. Do not run multiple Task 5 processes with the same profile at the same time.
 
-The runner uses a persistent Chromium profile. This is required because extensions are not loaded in ordinary temporary Playwright browser contexts. The profile directory is:
+### Run Task 5 in Docker
 
-```text
-.chrome-profile/
-```
+Start the containers first:
 
-It is created automatically and retains browser session data between runs. Do not run multiple instances against the same profile simultaneously. The profile contains cookies and session data; do not commit or share it.
-
-### Task 5 Configuration
-
-Set these variables in the root `.env` file. The same file is used by the enrichment and browser-agent components.
-
-```env
-# PostgreSQL
-DB_HOST=127.0.0.1
-DB_PORT=5432
-DB_NAME=db
-DB_USER=db_user
-DB_PASSWORD=change_this_password
-
-# DeepSeek: required if a company needs Impressum address extraction
-DEEPSEEK_API_KEY=your_deepseek_api_key
-DEEPSEEK_MODEL=deepseek-chat
-
-# Upload service
-SERVER_URL=http://127.0.0.1:8000
-
-# QWFV extension and persistent browser profile
-QWFV_EXTENSION_DIR=./extensions/qwfv-integration-chrome-extension-1.0.0
-QWFV_PROFILE_DIR=./.chrome-profile
-
-# Recording output
-VIDEO_DIR=./videos
-QWFV_VIDEO_WIDTH=1280
-QWFV_VIDEO_HEIGHT=720
-```
-
-The values above are examples; use the actual database credentials and API key for your environment. Keep `.env` out of version control.
-
-### Start the Database and Upload Service
-
-Start the Docker services from the project root:
-
-```bash
+```powershell
 docker compose up -d --build
 ```
 
-The Compose configuration starts PostgreSQL and the Flask upload service. The service is exposed on port `8000`; the database is exposed on the host port configured by `DB_HOST_PORT` in `.env`.
+Open http://localhost:6080 in a browser if you want to watch the virtual desktop.
 
-Check the containers:
+Run all eligible companies:
 
-```bash
-docker compose ps
-```
-
-Check the upload service:
-
-```bash
-curl http://127.0.0.1:8000/health
-```
-
-For the host-side Task 5 runner, `DB_HOST` and `DB_PORT` must point to the host-accessible PostgreSQL address and port. Inside the Compose network, the web service connects to PostgreSQL using the Docker service name `db` and port `5432`.
-
-### Run Task 5
-
-Run the command from the project root, with the virtual environment activated:
-
-```bash
-python capture_address_video.py
+```powershell
+docker compose exec web python capture_address_video.py
 ```
 
 Process one company:
 
-```bash
-python capture_address_video.py --company "Example GmbH"
+```powershell
+docker compose exec web python capture_address_video.py --company "Example GmbH"
 ```
 
 Limit the batch:
 
-```bash
-python capture_address_video.py --limit 5
+```powershell
+docker compose exec web python capture_address_video.py --limit 5
 ```
 
-Stop the batch after the first company that does not finish successfully:
+Stop after the first unsuccessful company:
 
-```bash
-python capture_address_video.py --stop-on-first
+```powershell
+docker compose exec web python capture_address_video.py --stop-on-first
 ```
 
-Use custom paths and recording dimensions:
+Show all available options:
 
-```bash
-python capture_address_video.py \
-  --extension-dir ./extensions/qwfv-integration-chrome-extension-1.0.0 \
-  --profile-dir ./.chrome-profile \
-  --server http://127.0.0.1:8000 \
-  --video-dir ./videos \
-  --width 1280 \
-  --height 720 \
-  --output ./results.json
+```powershell
+docker compose exec web python capture_address_video.py --help
 ```
 
-On Windows PowerShell, enter the command on one line or use PowerShell's backtick for line continuation.
+Run the browser on the existing virtual display `:99`. Do not use `xvfb-run` for this workflow because the browser should appear in the noVNC session.
 
-### Task 5 Command-line Options
+### Task 5 results
 
-| Option | Description |
-|---|---|
-| `--company` | Process only the company with this exact company name |
-| `--limit` | Maximum number of pending companies to process |
-| `--extension-dir` | Directory containing the unpacked extension and its `manifest.json` |
-| `--profile-dir` | Persistent Chromium user-data directory |
-| `--server` | Base URL of the Flask upload service |
-| `--video-dir` | Directory where local WebM recordings are stored |
-| `--width` | Recording width in pixels |
-| `--height` | Recording height in pixels |
-| `--stop-on-first` | Stop after the first company whose result is not `success` |
-| `--env-file` | Path to the environment file |
-| `--output` | JSON file for per-company results; default is `results.json` in the project root |
-| `--timeout` | Browser-Use agent timeout in seconds |
-| `--max-steps` | Maximum Browser-Use agent steps |
-| `--model` | Model name passed to the Browser-Use agent |
-| `--cdp-port` | Local Chrome DevTools Protocol port |
-| `--cdp-startup-timeout` | Timeout for starting the CDP browser, in seconds |
+The script writes a JSON report (by default, `results.json` in the project directory) and stores uploaded video records in PostgreSQL. Local recording files are written to the configured video directory. The upload service stores files under `/app/uploads`, which is backed by the Docker `uploads` volume.
 
-Display all options:
+The report can contain the company name, processing result, local video path, original and processed video URLs, address source, extension state, city autofill result, street suggestion result, and error details.
 
-```bash
-python capture_address_video.py --help
+Typical per-company result values include:
+
+- `success` — recording uploaded and the database update completed.
+- `recorded` — recording created locally but not uploaded.
+- `address_incomplete` — required address data is unavailable.
+- `recording_failed` — a usable recording was not created.
+- `upload_failed` — upload did not complete.
+- `db_update_failed` — upload completed but the database update failed.
+- `error` — another error occurred.
+
+These are script result values; they should not be confused with the numeric `companies.status` values stored in PostgreSQL.
+
+## Video processing
+
+Uploaded videos are processed by the Flask service using FFmpeg. The service can keep the original recording and create a zoom-processed version. The original and processed video URLs are stored separately.
+
+To inspect the running services:
+
+```powershell
+docker compose ps
 ```
 
-### How the Address Recording Works
+To inspect web-service logs:
 
-1. The script selects companies that do not have a non-empty `video_url` in `videos`. Existing uploaded videos are skipped.
-2. It checks `postcode`, `city`, `street`, and `house_no` in the company record.
-3. If one or more address fields are missing, it calls the existing Impressum extraction logic. Extracted values are written only into empty database fields. If the address remains incomplete, the company is marked with status `3` and skipped.
-4. The browser agent opens the company website, adds a product to the cart, and navigates to the checkout address form.
-5. The script verifies that the QWFV extension is active and that the address form is visible. Only then does it start the screencast.
-6. It selects Germany (`Deutschland`) before entering the address.
-7. It enters the postcode and waits briefly for the city field to be autofilled. If it is not, the city is typed one character at a time, with an approximately 600 ms pause after each character. A matching QWFV suggestion is selected by mouse click.
-8. The street is entered character by character in the same way. The matching street suggestion is selected with a mouse click.
-9. The house number is entered after the street name, separated by a space, unless the checkout exposes a separate house-number field.
-10. The screencast is stopped and saved as a WebM file. The recording is uploaded to `POST /upload`, and the company status is updated after a successful upload.
-
-The script does not place an order. It does not intentionally fill unrelated checkout fields such as name, email, phone, or payment details.
-
-### Results and Video Files
-
-By default, local recordings are written to:
-
-```text
-videos/
+```powershell
+docker compose logs --tail=100 web
 ```
 
-The per-company JSON report is written to:
+## Database commands
 
-```text
-results.json
+Open a PostgreSQL shell:
+
+```powershell
+docker compose exec db psql -U video_user -d videos
 ```
 
-The report is updated as companies are processed. It includes the company name, processing status, local video path, original and processed video URLs when available, address source (`DB` or `Impressum`), extension state, city autofill outcome, street suggestion outcome, and error details.
+Replace `video_user` and `videos` with the values from your `.env`.
 
-The upload service stores the original video and may also create a processed video using the FFmpeg zoom-processing workflow described earlier in this README. The original `video_url` is used to determine whether a company already has an available recording; the processed URL is tracked separately.
+List companies:
 
-Typical result statuses include:
+```sql
+SELECT id, company_name, postcode, city, street, house_no, status
+FROM companies
+ORDER BY id;
+```
 
-- `success` — recording uploaded and company status updated.
-- `recorded` — recording completed locally, before upload.
-- `address_incomplete` — required postal-address data could not be completed.
-- `recording_failed` — the screencast did not produce a usable video file.
-- `upload_failed` — the video could not be uploaded.
-- `db_update_failed` — upload succeeded, but the subsequent company update failed.
-- `error` — another processing or browser error occurred.
+List uploaded videos:
 
-### Troubleshooting
+```sql
+SELECT * FROM videos ORDER BY id;
+```
+
+Count video records:
+
+```sql
+SELECT COUNT(*) FROM videos;
+```
+
+To delete all rows from `videos` while keeping the table:
+
+```sql
+DELETE FROM videos;
+```
+
+Be careful when deleting data. Do not use `docker compose down -v` unless you intend to delete the persistent database and upload volumes.
+
+## Tests
+
+Run the tests inside the web container:
+
+```powershell
+docker compose exec web python -m pytest -q
+```
+
+A real end-to-end Task 5 run additionally requires valid company address data, an available Magento store, the QWFV extension, and a working DeepSeek API key if the Impressum fallback is needed.
+
+## Troubleshooting
+
+**The containers do not start**
+
+```powershell
+docker compose logs
+docker compose ps
+```
+
+Check that `.env` exists and contains `DB_NAME`, `DB_USER`, and `DB_PASSWORD`.
+
+**The web service cannot connect to PostgreSQL**
+
+Inside Docker Compose, the database host is `db` and the port is `5432`. Check the database health and logs:
+
+```powershell
+docker compose logs db
+docker compose ps
+```
+
+**The noVNC page does not open**
+
+Check that the web container is running and port `6080` is published:
+
+```powershell
+docker compose ps
+docker compose logs web
+```
+
+Open http://localhost:6080. The noVNC service is provided by the `web` container.
 
 **The QWFV extension is not detected**
-- Check that `manifest.json` exists directly inside the configured extension directory.
-- Use Playwright's bundled Chromium, installed with `python -m playwright install chromium`.
-- Do not use `--channel chrome` or Microsoft Edge for this extension-loading workflow.
-- Confirm that the browser is running in headed mode.
 
-**The browser profile cannot be opened**
-- Close other Chromium instances using the same `.chrome-profile` directory.
-- Do not run multiple Task 5 processes with the same profile at the same time.
-- If necessary, stop the browser and create a fresh profile directory. A fresh profile loses saved cookies and session state.
+- Check that `manifest.json` is directly inside the configured extension directory.
+- Make sure the runner uses Playwright's bundled Chromium.
+- Check the browser screen at http://localhost:6080.
+- Do not run simultaneous processes with the same persistent profile.
 
-**The checkout address form is not found**
-- Check that the store is reachable and that the Browser-Use agent can add a product to the cart.
-- The Task 5 checkout automation targets Magento address forms; non-Magento stores may not expose compatible fields.
-- Inspect the store's checkout DOM if its field names or layout differ from the expected Magento selectors.
+**The checkout page or address fields are not found**
 
-**The city is not autofilled or no suggestion appears**
-- Confirm that the postcode and city stored in PostgreSQL are correct.
-- QWFV suggestions can take time to appear. The scenario waits after each typed character before checking the suggestion list.
-- Suggestion markup can vary by extension/store version. Check the QWFV suggestion elements in the browser's developer tools if matching fails.
+- Confirm that the store is accessible and that the cart can be verified.
+- The checkout automation is designed for Magento address forms.
+- Different Magento themes and checkout customizations may use different fields or suggestion markup.
 
-**The address is incomplete**
-- Check the company's Impressum data and the `postal_address` extraction result.
-- Ensure `DEEPSEEK_API_KEY` is configured when Impressum fallback is required.
-- Existing non-empty address columns are deliberately preserved.
+**The city or street suggestion is not selected**
 
-**Database or upload service connection fails**
-- Verify the `DB_*` values and ensure the database container is healthy.
-- Verify that `SERVER_URL` points to the running Flask service.
-- Check `docker compose ps` and the web-service logs with `docker compose logs web`.
+- Check that the postcode, city, street, and house number in PostgreSQL are correct.
+- Confirm that the expected QWFV suggestion is visible.
+- Street suggestions may use common abbreviations; the script normalizes supported street-name variations before comparing them.
 
-### Sample command
+**Impressum extraction does not work**
 
-```bash
-docker compose exec web python .\capture_address_video.py --company "name-of-company" --limit 1 --stop-on-first --profile-dir .\.qwf-profile-clean-test
+- Check that `DEEPSEEK_API_KEY` is configured.
+- The website may block automated requests, be unavailable, or not publish all required address fields.
+- Missing information should not be guessed.
+
+**Video upload or processing fails**
+
+```powershell
+docker compose logs --tail=100 web
 ```
 
-### Run the Tests
-
-Run the project's tests from the root directory:
-
-```bash
-python -m pytest -q
-```
-
-The tests cover the existing video, enrichment, and browser automation components. A real end-to-end Task 5 run additionally requires a reachable PostgreSQL database, the upload service, a working DeepSeek key when fallback extraction is needed, and accessible Magento storefronts.
+Check that the web container is running and that the `uploads` volume is available.

@@ -37,7 +37,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--extension-dir", type=Path, default=Path(os.getenv("QWFV_EXTENSION_DIR", str(BASE_DIR / "extensions" / "qwfv-integration-chrome-extension-1.0.0"))))
     parser.add_argument("--profile-dir", type=Path, default=Path(os.getenv("QWFV_PROFILE_DIR", str(BASE_DIR / ".chrome-profile"))))
-    parser.add_argument("--server", default=os.getenv("SERVER_URL", "http://127.0.0.1:8000"))
+    parser.add_argument("--server", default=os.getenv("SERVER_URL", "http://127.0.0.1"))
     parser.add_argument("--video-dir", type=Path, default=Path(os.getenv("VIDEO_DIR", str(BASE_DIR / "videos"))))
     parser.add_argument("--width", type=int, default=int(os.getenv("QWFV_VIDEO_WIDTH", "1280")))
     parser.add_argument("--height", type=int, default=int(os.getenv("QWFV_VIDEO_HEIGHT", "720")))
@@ -50,7 +50,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cdp-port", type=int, default=9222)
     parser.add_argument("--cdp-startup-timeout", type=int, default=20)
     args = parser.parse_args()
-    load_dotenv(args.env_file, override=False)
 
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be >= 1")
@@ -238,43 +237,86 @@ async def wait_for_address_match(field, target, timeout_ms=2500):
 
     return False
 
-def normalize_address(value):
-    return re.sub(r"\s+", " ", (value or "")).strip().casefold()
+def normalize_address(value: str) -> str:
+    """Normalize whitespace and case without changing address words."""
+    return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
 
 
-def address_tokens(value):
-    value = (value or "").casefold().replace("ß", "ss")
-    tokens = re.findall(r"[a-z0-9]+", value)
-    return tuple(
-        "str" if token in {"strasse", "str"} else token
-        for token in tokens
-    )
+def address_matches(actual: str, expected: str) -> bool:
+    """Require a complete normalized match to avoid selecting another place."""
+    return normalize_address(actual) == normalize_address(expected)
+
+def normalize_street(value: str) -> str:
+    value = normalize_address(value)
+    value = value.replace("ß", "ss")
+
+    # Раскрываем сокращение str. в конце названия улицы,
+    # в том числе перед запятой, городом или номером дома.
+    value = re.sub(r"str\.(?=\s|$|,)", "strasse", value)
+
+    value = re.sub(r"[.,]", "", value)
+
+    return value
 
 
-def address_matches(actual, expected):
-    expected_tokens = address_tokens(expected)
-    actual_tokens = address_tokens(actual)
+def street_suggestion_matches(
+    suggestion: str,
+    expected_street: str,
+    expected_city: str = "",
+) -> bool:
+    """Match a street suggestion, optionally validating its city."""
+    parts = [part.strip() for part in str(suggestion).split(",")]
 
-    if not expected_tokens or len(actual_tokens) < len(expected_tokens):
+    if not parts:
         return False
 
-    for index in range(len(actual_tokens) - len(expected_tokens) + 1):
-        if actual_tokens[index:index + len(expected_tokens)] == expected_tokens:
-            return True
+    suggested_street = parts[0]
 
-    return False
+    if normalize_street(suggested_street) != normalize_street(expected_street):
+        return False
 
+    # If the suggestion contains a city, it must be the expected city.
+    if expected_city and len(parts) > 1:
+        suggestion_location = normalize_address(" ".join(parts[1:]))
+        if normalize_address(expected_city) not in suggestion_location:
+            return False
 
-async def find_address_suggestion(page, target):
-    locator = page.locator(
-        ".q-autocomplete-suggestions "
-        ".q-autocomplete-suggestion"
-    )
+    return True
+
+# QWFV markup can differ between Magento themes and extension builds.
+# Keep selectors centralized so they can be adjusted after DOM inspection.
+SUGGESTION_SELECTORS = (
+    ".q-autocomplete-suggestions .q-autocomplete-suggestion, "
+    '[role="listbox"] [role="option"], '
+    '[role="listbox"] li, '
+    '[role="option"], '
+    '.ui-autocomplete li, '
+    '[class*="autocomplete"] li, '
+    '[class*="suggest"] li'
+)
+
+async def find_address_suggestion(
+    page,
+    target,
+    field=None,
+    field_name=None,
+    city=None,
+):
+    """Find a matching visible address suggestion near the active input."""
+    locator = page.locator(SUGGESTION_SELECTORS)
 
     try:
         count = await locator.count()
     except Exception:
         return None
+
+    field_box = None
+
+    if field is not None:
+        try:
+            field_box = await field.bounding_box()
+        except Exception:
+            pass
 
     for index in range(count):
         candidate = locator.nth(index)
@@ -283,83 +325,203 @@ async def find_address_suggestion(page, target):
             if not await candidate.is_visible():
                 continue
 
-            value = await candidate.get_attribute("val")
-            text = await candidate.inner_text()
+            value = ""
 
-            if (
-                address_matches(value or "", target)
-                or address_matches(text, target)
-            ):
-                print(
-                    f"[QWFV] Found suggestion: "
-                    f"{value or text}"
-                )
-                return candidate
+            for attribute in ("val", "value", "data-value", "aria-label"):
+                value = (await candidate.get_attribute(attribute)) or ""
+                if value.strip():
+                    break
+
+            text = (await candidate.inner_text()).strip()
+
+            # Ignore a stale dropdown belonging to another checkout field.
+            if field_box is not None:
+                option_box = await candidate.bounding_box()
+
+                if option_box is not None:
+                    horizontal_gap = max(
+                        field_box["x"] - (option_box["x"] + option_box["width"]),
+                        option_box["x"] - (field_box["x"] + field_box["width"]),
+                        0,
+                    )
+
+                    vertical_gap = max(
+                        field_box["y"] - (option_box["y"] + option_box["height"]),
+                        option_box["y"] - (field_box["y"] + field_box["height"]),
+                        0,
+                    )
+
+                    if (
+                        horizontal_gap > max(field_box["width"], 80)
+                        or vertical_gap > 350
+                    ):
+                        continue
+
+            if field_name == "street":
+                if (
+                    street_suggestion_matches(text, target, city)
+                    or street_suggestion_matches(value, target, city)
+                ):
+                    return candidate
+            else:
+                if (
+                    address_matches(value, target)
+                    or address_matches(text, target)
+                ):
+                    return candidate
 
         except Exception:
             continue
 
     return None
 
-async def wait_for_magento_loader(page, timeout=10000):
-    loader = page.locator(
-        '[data-role="loader"], .loading-mask'
-    )
 
-    try:
-        await loader.first.wait_for(
-            state="hidden",
-            timeout=timeout,
-        )
-    except Exception:
-        # If no loader is present, continue.
-        pass
+async def wait_for_address_suggestion(
+    page,
+    field,
+    target,
+    timeout_ms=600,
+    field_name=None,
+    city=None,
+):
+    """Poll for asynchronously rendered matching suggestions."""
+    deadline = asyncio.get_running_loop().time() + timeout_ms / 1000
 
-
-async def type_checkout_field(page, field, target, field_name):
-    await field.click()
-    await field.press("Control+A")
-    await field.press("Backspace")
-
-    for character in target:
-        await page.keyboard.type(character)
-
-        await asyncio.sleep(0.6)
-
+    while True:
         suggestion = await find_address_suggestion(
             page,
-            target
+            target,
+            field,
+            field_name,
+            city,
         )
 
-        if suggestion is None:
-            continue
+        if suggestion is not None:
+            return suggestion
+
+        if asyncio.get_running_loop().time() >= deadline:
+            return None
+
+        await asyncio.sleep(0.15)
+
+
+async def type_checkout_field(
+    page,
+    field,
+    target,
+    field_name,
+    city=None,
+):
+    """Type an address and select the matching QWFV option using a mouse click."""
+    target = str(target).strip()
+
+    await field.click()
+    await field.fill("")
+
+    async def field_matches_target():
+        current = await input_value(field)
+
+        if field_name == "street":
+            return normalize_street(current) == normalize_street(target)
+
+        return address_matches(current, target)
+
+    async def select_suggestion(suggestion):
+        suggestion_text = (await suggestion.inner_text()).strip()
 
         print(
-            f"[QWFV] Selecting {field_name}: "
-            f"{await suggestion.inner_text()}"
+            f"[QWFV] Selecting {field_name}: {suggestion_text}"
         )
 
         box = await suggestion.bounding_box()
 
         if box is None:
-            continue
+            return False
 
         await page.mouse.click(
             box["x"] + box["width"] / 2,
             box["y"] + box["height"] / 2,
         )
 
-        await asyncio.sleep(0.5)
+        deadline = asyncio.get_running_loop().time() + 3
 
-        selected = await input_value(field)
+        while asyncio.get_running_loop().time() < deadline:
+            if await field_matches_target():
+                print(
+                    f"[QWFV] {field_name} selected successfully: "
+                    f"{await input_value(field)}"
+                )
+                return True
 
-        if address_matches(selected, target):
-            return True
+            await asyncio.sleep(0.15)
+
+        raise RuntimeError(
+            f"QWFV {field_name} suggestion was clicked, "
+            f"but the field does not contain the expected value. "
+            f"Expected: '{target}'. "
+            f"Selected option: '{suggestion_text}'. "
+            f"Current value: '{await input_value(field)}'"
+        )
+
+    for character in target:
+        await field.type(character)
+
+        # Task 5 requires a 500–700 ms pause after every character.
+        await asyncio.sleep(0.6)
+
+        suggestion = await wait_for_address_suggestion(
+            page,
+            field,
+            target,
+            timeout_ms=600,
+            field_name=field_name,
+            city=city,
+        )
+
+        if suggestion is not None:
+            # Important: stop typing immediately after finding a match.
+            return await select_suggestion(suggestion)
+
+    # The final suggestion can arrive after the last key event/debounce.
+    suggestion = await wait_for_address_suggestion(
+        page,
+        field,
+        target,
+        timeout_ms=2500,
+        field_name=field_name,
+        city=city,
+    )
+
+    if suggestion is not None:
+        return await select_suggestion(suggestion)
+
+    visible_options = []
+
+    try:
+        options = page.locator(SUGGESTION_SELECTORS)
+
+        for index in range(min(await options.count(), 20)):
+            option = options.nth(index)
+
+            if await option.is_visible():
+                text = (await option.inner_text()).strip()
+
+                if text:
+                    visible_options.append(text)
+
+    except Exception:
+        pass
+
+    print(
+        f"[QWFV] No matching {field_name} suggestion. "
+        f"Visible options: {visible_options[:10]}"
+    )
 
     raise RuntimeError(
-        f"Could not select QWFV {field_name} suggestion "
-        f"for '{target}'. Current value: "
-        f"'{await input_value(field)}'"
+        f"Could not find and select QWFV {field_name} suggestion "
+        f"for '{target}'. "
+        f"Current value: '{await input_value(field)}'. "
+        f"Visible options: {visible_options[:10]}"
     )
 
 async def enter_checkout_address(page, postcode, city, street, house_no):
@@ -444,9 +606,6 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
             "Postcode value could not be confirmed"
         )
 
-    if normalize_address(await input_value(postcode_field)) != normalize_address(postcode):
-        raise RuntimeError("Postcode value could not be confirmed")
-
     city_field = await find_visible_field(page, (
         'input[name*="city"]',
         'input[id*="city"]',
@@ -466,7 +625,11 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
     ))
 
     street_suggested = await type_checkout_field(
-        page, street_field, street, "street"
+        page,
+        street_field,
+        street,
+        "street",
+        city=city,
     )
 
     house_field = None
@@ -510,10 +673,13 @@ async def enter_checkout_address(page, postcode, city, street, house_no):
 
         final_street = (await input_value(street_field)).strip()
 
-        if not address_matches(final_street, street):
+        normalized_street = normalize_street(street)
+        normalized_final = normalize_street(final_street)
+
+        if not normalized_final.startswith(normalized_street + " "):
             raise RuntimeError(
                 f"Street value mismatch after house number entry: "
-                f"'{final_street}', expected street '{street}'"
+                f"'{final_street}', expected street '{street}' followed by house number"
             )
 
         if not normalize_address(final_street).endswith(normalize_address(house_no)):
@@ -531,6 +697,7 @@ async def wait_for_qwfv_extension(
     page,
     timeout_ms: int = 10000
 ) -> str:
+    """Wait until the QWFV content script injects its autocomplete stylesheet."""
 
     deadline = (
         asyncio.get_running_loop().time()
@@ -546,7 +713,6 @@ async def wait_for_qwfv_extension(
             stylesheet_urls = await stylesheet_locator.evaluate_all(
                 "els => els.map(el => el.href || el.getAttribute('href') || '')"
             )
-
         except Exception:
             stylesheet_urls = []
 
@@ -606,7 +772,7 @@ async def wait_for_address_form(page, timeout_ms: int = 30000):
     raise TimeoutError("Checkout address form did not become visible")
 
 
-async def process_one(company: tuple, index: int, args, playwright, context, cdp_browser, browser_use) -> dict:
+async def process_one(company: tuple, index: int, args, context, cdp_browser, browser_use) -> dict:
     company_id, company_name, web, country, postcode, city, street, house_no = company
     result = {
         "company_name": company_name,
@@ -666,10 +832,7 @@ async def process_one(company: tuple, index: int, args, playwright, context, cdp
         postcode_field = await wait_for_address_form(recording_page)
         await postcode_field.scroll_into_view_if_needed()
 
-        result["extension_id"] = await wait_for_qwfv_extension(
-            recording_page
-        )
-
+        result["extension_id"] = await wait_for_qwfv_extension(recording_page)
         result["extension_loaded"] = True
 
         video_path = args.video_dir / f"{company_id}_{safe_name(company_name)}.webm"
@@ -677,15 +840,15 @@ async def process_one(company: tuple, index: int, args, playwright, context, cdp
 
         # Playwright's async Screencast API methods must be awaited. Start
         # only after the checkout address form is visible and in view.
+        await recording_page.screencast.show_actions(
+            cursor="pointer",
+            duration=1200,
+        )
         await recording_page.screencast.start(
             path=str(video_path),
             size={"width": args.width, "height": args.height},
         )
         recording_started = True
-        await recording_page.screencast.show_actions(
-            cursor="pointer",
-            duration=1200,
-        )
         outcome = await enter_checkout_address(
             recording_page,
             postcode=str(postcode),
@@ -755,7 +918,9 @@ async def main_async(args) -> None:
         agent.CDP_BROWSER = cdp_browser
         browser_use = await agent.connect_browser_use()
         for index, company in enumerate(companies, 1):
-            result = await process_one(company, index, args, playwright, context, cdp_browser, browser_use)
+            result = await process_one(
+                company, index, args, context, cdp_browser, browser_use
+            )
             results.append(result)
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -790,9 +955,9 @@ def verify_playwright_version() -> None:
     except ValueError as error:
         raise RuntimeError(f"Could not parse Playwright version: {installed}") from error
 
-    if version_parts < (1, 61):
+    if version_parts < (1, 59):
         raise RuntimeError(
-            f"Playwright {installed} is too old for the pointer annotations. "
+            f"Playwright {installed} is too old for the Screencast API. "
             "Install the pinned version with: pip install -r requirements.txt"
         )
 

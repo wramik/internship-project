@@ -56,6 +56,8 @@ def UploadVideoDetails(server_url, video_path, company_name):
             payload = {}
 
         video_url = payload.get("video_url")
+        parsed_url = urllib.parse.urlsplit(video_url)
+        video_port = parsed_url.port
         processed_video_url = payload.get("processed_video_url")
 
         if response.status_code >= 400 and not video_url:
@@ -74,7 +76,7 @@ def UploadVideoDetails(server_url, video_path, company_name):
                 or f"Server returned HTTP {response.status_code}"
             )
 
-        print(f"Video uploaded: {video_url}")
+        print(f"Video uploaded: {video_url}:{video_port}")
         if processed_video_url:
             print(f"Processed video: {processed_video_url}")
         elif processing_error:

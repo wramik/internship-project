@@ -424,6 +424,7 @@ async def start_browser(
 
         launch_options: dict[str, Any] = {
             "headless": False,
+            "ignore_default_args": ["--disable-extensions"],
             "args": chromium_args,
             "viewport": args.viewport or {"width": 1440, "height": 900},
         }

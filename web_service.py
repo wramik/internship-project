@@ -8,9 +8,12 @@ import csv
 import io
 
 import psycopg2
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory, render_template_string
 from werkzeug.utils import secure_filename
 
+import math
+import mimetypes
+from urllib.parse import urlparse
 
 app = Flask(__name__)
 
@@ -370,7 +373,10 @@ def upload_video():
         )
         zoom_json.save(zoom_json_path)
 
-    video_url = request.host_url.rstrip("/") + f"/media/{filename}"
+    video_url = (
+            os.getenv("VIDEO_BASE_URL", "http://localhost:8000").rstrip("/")
+            + f"/media/{filename}"
+    )
 
     conn = get_db_connection()
     try:
@@ -517,6 +523,349 @@ def get_video_url():
 @app.route("/media/<path:filename>", methods=["GET"])
 def get_video(filename):
     return send_from_directory(VIDEO_FOLDER, filename)
+
+
+@app.route("/watch", methods=["GET"])
+def watch_video():
+    token = request.args.get("id", "").strip()
+
+    if not token:
+        return "Missing video link token", 400
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT c.company_name, v.video_url
+                FROM companies c
+                JOIN videos v
+                    ON v.company_name = c.company_name
+                WHERE c.link_token = %s;
+                """,
+                (token,),
+            )
+
+            row = cursor.fetchone()
+
+    finally:
+        conn.close()
+
+    if row is None:
+        return "Link invalid or unknown", 404
+
+    company_name, video_url = row
+
+    extension = os.path.splitext(
+        urlparse(video_url).path
+    )[1].lower()
+
+    mime_type = mimetypes.guess_type(
+        "video" + extension
+    )[0] or "application/octet-stream"
+
+    return render_template_string(
+        WATCH_TEMPLATE,
+        company_name=company_name,
+        video_url=video_url,
+        mime_type=mime_type,
+        token=token,
+    )
+
+
+@app.route("/watch_progress", methods=["POST"])
+def watch_progress():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON"}), 400
+
+    token = data.get("token")
+    seconds = data.get("seconds")
+
+    if not isinstance(token, str) or not token.strip():
+        return jsonify({"error": "Invalid token"}), 400
+
+    if isinstance(seconds, bool) or not isinstance(
+        seconds, (int, float)
+    ):
+        return jsonify({"error": "Invalid seconds"}), 400
+
+    seconds = float(seconds)
+
+    if not math.isfinite(seconds) or seconds < 0:
+        return jsonify({"error": "Invalid seconds"}), 400
+
+    if seconds > 86400:
+        return jsonify({"error": "View duration is too large"}), 400
+
+    token = token.strip()
+
+    conn = get_db_connection()
+
+    try:
+        with conn.cursor() as cursor:
+
+            if seconds <= 5:
+                cursor.execute(
+                    """
+                    SELECT 1
+                    FROM companies
+                    WHERE link_token = %s;
+                    """,
+                    (token,),
+                )
+
+                if cursor.fetchone() is None:
+                    return jsonify({"error": "Unknown token"}), 404
+
+                return jsonify({
+                    "status": "ignored",
+                    "reason": "View duration is 5 seconds or less"
+                }), 200
+
+            cursor.execute(
+                """
+                UPDATE companies
+                SET video_opened = GREATEST(video_opened, %s),
+                    updated_at = NOW()
+                WHERE link_token = %s
+                RETURNING video_opened;
+                """,
+                (int(seconds), token),
+            )
+
+            row = cursor.fetchone()
+
+            if row is None:
+                conn.rollback()
+                return jsonify({"error": "Unknown token"}), 404
+
+            conn.commit()
+
+            return jsonify({
+                "status": "success",
+                "video_opened": row[0],
+            }), 200
+
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Failed to update video progress")
+        return jsonify({"error": "Failed to save progress"}), 500
+
+    finally:
+        conn.close()
+
+
+WATCH_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ company_name }} — video</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f4f4;
+            margin: 0;
+            padding: 40px 20px;
+            text-align: center;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+        }
+
+        video {
+            width: 100%;
+            max-height: 600px;
+            background: black;
+        }
+
+        #endscreen {
+            margin-top: 20px;
+            padding: 30px;
+            background: #eeeeee;
+            border-radius: 8px;
+        }
+
+        #endscreen a {
+            color: #1769aa;
+            font-size: 22px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>{{ company_name }}</h2>
+
+        <video id="player" controls>
+            <source src="{{ video_url }}" type="{{ mime_type }}">
+            Your browser does not support HTML5 video.
+        </video>
+
+        <div id="endscreen" hidden>
+            <a href="https://demo.magento.qaddress.com"
+               target="_blank"
+               rel="noopener">
+                Try our Demo Shop
+            </a>
+        </div>
+    </div>
+<script>
+
+const video = document.getElementById("player");
+const token = {{ token | tojson }};
+
+let watched = 0;
+let lastMediaTime = null;
+let lastFrameTime = null;
+let animationFrame = null;
+
+function accumulateTime() {
+    if (lastMediaTime === null || lastFrameTime === null) {
+        return;
+    }
+
+    const now = performance.now();
+    const currentTime = video.currentTime;
+
+    const mediaDelta = currentTime - lastMediaTime;
+    const realDelta = (now - lastFrameTime) / 1000;
+
+    // Не засчитываем скачки currentTime при перемотке.
+    const maxDelta = realDelta * video.playbackRate * 1.5 + 0.05;
+
+    if (
+        mediaDelta > 0 &&
+        mediaDelta <= maxDelta
+    ) {
+        watched += mediaDelta;
+    }
+
+    lastMediaTime = currentTime;
+    lastFrameTime = now;
+}
+
+function stopTimer() {
+    if (animationFrame !== null) {
+        cancelAnimationFrame(animationFrame);
+        animationFrame = null;
+    }
+
+    accumulateTime();
+
+    lastMediaTime = null;
+    lastFrameTime = null;
+}
+
+function timerFrame() {
+    if (video.paused || video.ended || video.seeking) {
+        stopTimer();
+        return;
+    }
+
+    accumulateTime();
+    animationFrame = requestAnimationFrame(timerFrame);
+}
+
+function startTimer() {
+    if (
+        animationFrame !== null ||
+        video.paused ||
+        video.ended ||
+        video.seeking
+    ) {
+        return;
+    }
+
+    lastMediaTime = video.currentTime;
+    lastFrameTime = performance.now();
+
+    animationFrame = requestAnimationFrame(timerFrame);
+}
+
+function reportProgress() {
+    stopTimer();
+
+    if (watched <= 0) {
+        return;
+    }
+
+    const payload = JSON.stringify({
+        token: token,
+        seconds: Math.round(watched * 10) / 10
+    });
+
+    console.log("[WATCH] Sending progress:", watched);
+
+    const blob = new Blob(
+        [payload],
+        { type: "application/json" }
+    );
+
+    if (!navigator.sendBeacon("/watch_progress", blob)) {
+        fetch("/watch_progress", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: payload,
+            keepalive: true
+        })
+        .then(response => {
+            console.log("[WATCH] Server response:", response.status);
+        })
+        .catch(error => {
+            console.error("[WATCH] Request failed:", error);
+        });
+    }
+}
+
+video.addEventListener("playing", startTimer);
+
+video.addEventListener("pause", () => {
+    reportProgress();
+});
+
+video.addEventListener("seeking", () => {
+    reportProgress();
+});
+
+video.addEventListener("waiting", () => {
+    reportProgress();
+});
+
+video.addEventListener("stalled", () => {
+    reportProgress();
+});
+
+video.addEventListener("seeked", () => {
+    if (!video.paused && !video.ended) {
+        startTimer();
+    }
+});
+
+video.addEventListener("ended", () => {
+    reportProgress();
+    document.getElementById("endscreen").hidden = false;
+});
+
+window.addEventListener("pagehide", () => {
+    reportProgress();
+});
+</script>
+</body>
+</html>
+
+"""
 
 
 if __name__ == "__main__":

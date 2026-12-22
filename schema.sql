@@ -23,3 +23,11 @@ CREATE TABLE IF NOT EXISTS companies (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+
+-- Task 6: shareable video links
+ALTER TABLE companies
+    ADD COLUMN IF NOT EXISTS link_token TEXT UNIQUE;
+
+ALTER TABLE companies
+    ADD COLUMN IF NOT EXISTS video_opened INTEGER NOT NULL DEFAULT 0;

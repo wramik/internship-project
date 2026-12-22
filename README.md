@@ -380,3 +380,102 @@ docker compose logs --tail=100 web
 ```
 
 Check that the web container is running and that the `uploads` volume is available.
+
+
+## Shareable video links and viewing progress (Task 6)
+
+Task 6 adds a separate page for watching uploaded company videos. Each company with an uploaded video can receive an opaque link. The link does not expose the company name or database ID.
+
+### Configuration
+
+Add the following variables to `.env`:
+
+```env
+# Secret used to generate and validate video link tokens
+VIDEO_LINK_SECRET=replace_with_a_long_random_secret
+
+# Base address used when generating links
+VIDEO_BASE_URL=http://localhost:8000
+```
+
+Use a long, random value for `VIDEO_LINK_SECRET`. Keep the real `.env` file private and do not commit it to Git. The same secret must remain configured when validating links that were generated earlier. Changing it makes previously generated HMAC tokens invalid.
+
+The web service receives these values through Docker Compose. `.env.example` should contain only a placeholder for the secret, never the real value.
+
+### Generate video links
+
+Run the link generator inside the web container:
+
+```powershell
+docker compose exec web python make_video_links.py
+```
+
+The script generates links for companies that have an uploaded video and do not already have a link token. It stores each token in `companies.link_token` and prints the resulting watch URL.
+
+To regenerate tokens for eligible companies:
+
+```powershell
+docker compose exec web python make_video_links.py --force
+```
+
+Use `--force` only when existing links should be replaced. If `VIDEO_LINK_SECRET` has not changed, the HMAC token for the same company ID is deterministic and will be the same.
+
+### Open a video
+
+A generated link has this format:
+
+```text
+http://localhost:8000/watch?id=<token>
+```
+
+Open the URL in a browser to watch the video. The page uses the uploaded video URL stored in the database and displays the final Demo Shop screen after playback ends.
+
+The watch endpoint returns:
+
+- `400` if the `id` parameter is missing.
+- `404` if the supplied token is unknown or invalid.
+
+### Viewing progress
+
+The page tracks media time while the video is actually playing. Paused time, seeking, and waiting for the video to load are not counted as watched time.
+
+Progress is sent to:
+
+```text
+POST /watch_progress
+```
+
+The endpoint accepts a JSON request containing the link token and watched seconds:
+
+```json
+{
+  "token": "<token>",
+  "seconds": 12.5
+}
+```
+
+Views of 5 seconds or less are ignored. For a view longer than 5 seconds, `companies.video_opened` is updated only when the new watched time is greater than the value already stored. The database therefore keeps the maximum recorded viewing time rather than adding repeated visits together.
+
+The `video_opened` column stores an integer number of seconds.
+
+### Check generated links and viewing progress
+
+List companies that have a generated token:
+
+```powershell
+docker compose exec db psql -U video_user -d videos -c "SELECT company_name, link_token IS NOT NULL AS has_token FROM companies ORDER BY id;"
+```
+
+Check the maximum recorded viewing time:
+
+```powershell
+docker compose exec db psql -U video_user -d videos -c "SELECT company_name, video_opened FROM companies ORDER BY id;"
+```
+
+Check one company:
+
+```powershell
+docker compose exec db psql -U video_user -d videos -c "SELECT company_name, video_opened FROM companies WHERE company_name = 'Example GmbH';"
+```
+
+The `link_token` and `video_opened` columns belong to the `companies` table. The video link generator uses the existing uploaded video records; it does not create or upload videos.

@@ -44,6 +44,7 @@ uploads/
 **/checkout_screenshots/
 **/magento_agent_checkout_screenshots/
 *.webm
+*.json
 
 # Generated results
 magento_agent_results.json

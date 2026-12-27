@@ -40,6 +40,8 @@ services:
       UPLOAD_FOLDER: /app/uploads
       DB_CONNECT_RETRIES: 30
       DB_CONNECT_DELAY: 2
+      VIDEO_LINK_SECRET: ${VIDEO_LINK_SECRET:?Set VIDEO_LINK_SECRET in .env}
+      VIDEO_BASE_URL: ${VIDEO_BASE_URL:-http://localhost:8000}
     volumes:
       - .:/app
       - uploads:/app/uploads

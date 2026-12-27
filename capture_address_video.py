@@ -910,7 +910,7 @@ async def main_async(args) -> None:
         agent_args = SimpleNamespace(
             profile_dir=args.profile_dir, extension_dir=args.extension_dir,
             headless=False, channel=None, executable_path=None, proxy=None,
-            user_agent=None, viewport={"width": 1440, "height": 900},
+            user_agent=None, viewport={"width": args.width, "height": args.height},
             cdp_port=args.cdp_port, cdp_startup_timeout=args.cdp_startup_timeout,
             stealth_js=None, cookies=None,
         )

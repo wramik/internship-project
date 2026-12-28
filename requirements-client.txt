@@ -1,2 +1,0 @@
-# Host-side dependencies for the browser automation client.
--r requirements.txt

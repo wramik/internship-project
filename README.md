@@ -434,3 +434,84 @@ The watch endpoint returns:
 
 - `400` if the `id` parameter is missing.
 - `404` if the supplied token is unknown or invalid.
+
+
+## End-to-end company pipeline (Task 7)
+
+`run_pipeline.py` connects the existing Task 3, Task 5, and Task 6 commands in this order:
+
+```text
+enrich_companies.py -> capture_address_video.py -> make_video_links.py
+```
+
+It does not duplicate their extraction, browser, upload, or token-generation logic. Each adapter invokes the existing script with `--company` and then checks PostgreSQL for the expected result: all four address fields, a non-empty `videos.video_url`, or a non-empty `companies.link_token`. A subprocess exit code by itself is not treated as proof of success.
+
+### Run the pipeline
+
+Preview the full plan first. This command reads the company and pipeline-state tables, but it does not create/update rows, call the extraction API, launch Chromium, or generate links:
+
+```powershell
+docker compose exec web python run_pipeline.py --dry-run
+```
+
+Run all selected companies:
+
+```powershell
+docker compose exec web python run_pipeline.py
+```
+
+Useful filters and controls:
+
+```powershell
+# One exact company name
+docker compose exec web python run_pipeline.py --company "Example GmbH"
+
+# Limit the batch
+docker compose exec web python run_pipeline.py --limit 5
+
+# Start at record (skip the enrich stage)
+docker compose exec web python run_pipeline.py --from-stage record
+
+# Select stages explicitly
+docker compose exec web python run_pipeline.py --stages record,link
+
+# Re-run every selected stage
+docker compose exec web python run_pipeline.py --force
+
+# Re-run only the selected stage; downstream terminal states are reset to pending
+# for planning on the next invocation if that stage's output changes
+docker compose exec web python run_pipeline.py --force-stage record
+
+# Retry transient enrich failures three additional times
+docker compose exec web python run_pipeline.py --retries 3
+
+# Run network-bound enrich tasks with three workers; record/link remain serial
+docker compose exec web python run_pipeline.py --workers 3
+
+# Stop the batch after the first failed stage
+docker compose exec web python run_pipeline.py --stop-on-first
+```
+
+`--workers` applies only to `enrich`. The headed Chromium/QWFV recording step and link generation are executed serially. `--force-stage` restricts the current invocation to that one stage. Task 5 retains its own idempotent selection rule and does not overwrite a company that already has a video row; a forced Task 5 invocation therefore does not replace an existing recording.
+
+### Resume and failure handling
+
+The `pipeline_state` table stores one row per company and stage. Both `done` and `skipped` states are terminal; `failed` stages are retried on the next invocation. Downstream stages skipped as `blocked` are also terminal. When a retry or forced upstream stage changes its output, the affected downstream state rows are reset to `pending` so they are planned on the next invocation. A failure in one company is recorded and its downstream stages are marked `skipped` with reason `blocked`; the next company is still processed unless `--stop-on-first` was supplied. `companies.status` remains reserved for Task 3 enrichment results.
+
+The `pipeline_runs` table stores the run status, total company count, and the same stage summary written to the JSON report. After a crash, stages left as `running` are eligible to run again; the database gates and previously completed states determine the resume plan.
+
+### Report
+
+Each invocation writes `pipeline_report.json` (or the path supplied with `--output`). The JSON contains `run_id`, `status`, `total`, stage counters, and one entry per company with its stage states, `video_url`, and generated `/watch?id=...` URL. `blocked` is reported separately from `failed`; in PostgreSQL a blocked stage is stored as `skipped` with `detail.reason = "blocked"`. The repository includes a clearly labelled sample dry-run report in `pipeline_report.json`. Review generated reports before sharing them because they can contain company names and working watch links.
+
+Optional `.env` defaults are `PIPELINE_STAGES`, `PIPELINE_WORKERS`, `PIPELINE_RETRIES`, `PIPELINE_FORCE`, `PIPELINE_STOP_ON_FIRST`, and `PIPELINE_OUTPUT`. CLI arguments override these defaults (`--no-force` and `--no-stop-on-first` disable the corresponding environment defaults). The selected `--env-file` is loaded before these defaults are parsed. No new runtime dependency is required for Task 7; `pytest` is listed so the bundled test suite can run after installation.
+
+### Tests
+
+Run the state-machine, gate, retry, failure-isolation, and resume tests without a live API key or browser:
+
+```powershell
+docker compose exec web python -m pytest -q
+```
+
+The Task 7 tests use an in-memory fake repository and fake stage adapters. They verify orchestration behavior, not the availability of the external extraction API, Magento stores, QWFV extension, upload service, or live PostgreSQL server. A full real-data run still requires the credentials and services used by Tasks 3, 5, and 6.
